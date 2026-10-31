@@ -217,6 +217,7 @@ export async function findMacCiTeams(options: {
     .map((orgHits) => ({
       login: (orgHits[0] as WorkflowHit).owner,
       signals: signalsFromHits(orgHits),
+      repos: [...new Set(orgHits.map((h) => h.fullName))].slice(0, MAX_SIGNALS_PER_COMPANY),
       files: new Set(orgHits.map((h) => `${h.fullName}:${h.path}`.toLowerCase())).size,
       strongest: Math.max(...orgHits.map((h) => h.strength)),
     }))
@@ -224,7 +225,14 @@ export async function findMacCiTeams(options: {
     .slice(0, maxOrgs);
 
   let orgFailures = 0;
-  result.companies = await mapLimit(ranked, 4, async ({ login, signals, files }) => {
+  result.companies = await mapLimit(ranked, 4, async ({ login, signals: found, files, repos }) => {
+    // Code search leaves out when a repo was last pushed; without it a workflow
+    // in a long-dead repo would look like current Mac CI.
+    const pushed = await repoPushDates(repos, options.token, fetchImpl);
+    const signals = found.map((signal) => {
+      const at = pushed.get(signal.dedupeKey.split(":")[1]?.toLowerCase() ?? "");
+      return signal.observedAt || !at ? signal : { ...signal, observedAt: at };
+    });
     const company: FoundCompany = { name: login, githubLogin: login, signals, people: [] };
     try {
       const res = await fetchImpl(`${API}/orgs/${encodeURIComponent(login)}`, {
@@ -254,6 +262,26 @@ export async function findMacCiTeams(options: {
   });
   if (orgFailures > 0) warnings.push(`Could not load profile details for ${orgFailures} GitHub org(s); kept them by login.`);
   return result;
+}
+
+async function repoPushDates(fullNames: string[], token: string, fetchImpl: FetchLike) {
+  const dates = new Map<string, string>();
+  await Promise.all(
+    fullNames.map(async (fullName) => {
+      try {
+        const res = await fetchImpl(`${API}/repos/${fullName.split("/").map(encodeURIComponent).join("/")}`, {
+          headers: headers(token),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+        const at = body && typeof body === "object" && "pushed_at" in body && typeof body.pushed_at === "string" ? Date.parse(body.pushed_at) : NaN;
+        if (!Number.isNaN(at)) dates.set(fullName.toLowerCase(), new Date(at).toISOString());
+      } catch {
+        // No date: the signal keeps none, and research reads it as undated.
+      }
+    }),
+  );
+  return dates;
 }
 
 /** Confirms macOS CI for a known org. Returns [] when the org does not exist. */

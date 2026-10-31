@@ -70,7 +70,12 @@ async function find(): Promise<FindResult> {
     }
     case "github": {
       const token = process.env.GITHUB_TOKEN || run("gh", ["auth", "token"]).trim();
-      return findMacCiTeams({ token, maxOrgs: Number(rest[0]) || 40 });
+      const found = await findMacCiTeams({ token, maxOrgs: Number(rest[0]) || 40 });
+      // A macOS workflow in a repo nobody has pushed to in months is history,
+      // not a team feeling Mac CI pain today.
+      const cutoff = Date.now() - Number(process.env.GITHUB_SINCE_DAYS ?? 180) * 86_400_000;
+      const live = found.companies.filter((company) => company.signals.some((signal) => signal.observedAt && Date.parse(signal.observedAt) >= cutoff));
+      return { ...found, companies: live, warnings: [...found.warnings, ...(live.length < found.companies.length ? [`Dropped ${found.companies.length - live.length} with no push in the last ${process.env.GITHUB_SINCE_DAYS ?? 180} days.`] : [])] };
     }
     case "hn":
       return searchHackerNews(rest.length ? { queries: rest.join(" ").split(",").map((q) => q.trim()) } : {});

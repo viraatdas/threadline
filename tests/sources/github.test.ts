@@ -112,6 +112,19 @@ describe("findMacCiTeams", () => {
     expect(result.companies[0]).toMatchObject({ name: "ghost", githubLogin: "ghost" });
     expect(result.warnings.some((w) => w.includes("profile details"))).toBe(true);
   });
+  it("dates each workflow by its repo's last push, which code search leaves out", async () => {
+    const fetch = fakeFetch((url) => {
+      if (url.pathname === "/search/code") {
+        const q = url.searchParams.get("q") ?? "";
+        const items = q.startsWith('"runs-on: macos" path') ? [item("acme", "app", ".github/workflows/ios.yml")] : [];
+        return json({ total_count: items.length, incomplete_results: false, items });
+      }
+      if (url.pathname === "/repos/acme/app") return json({ full_name: "acme/app", pushed_at: "2026-10-20T08:00:00Z" });
+      return url.pathname === "/orgs/acme" ? json(orgs.acme) : json({ message: "Not Found" }, 404);
+    });
+    const result = await findMacCiTeams({ token: "tok", fetch });
+    expect(result.companies[0]?.signals[0]?.observedAt).toBe("2026-10-20T08:00:00.000Z");
+  });
 });
 
 describe("checkOrgForMacCi", () => {
