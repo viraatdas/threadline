@@ -6,10 +6,10 @@ import { draftStep, researchCompany } from "@/lib/ai";
 import { getDatabase } from "@/lib/db/client";
 import {
   campaigns,
+  categories,
   companies,
   messages,
   people,
-  projects,
   signals,
   type Campaign,
   type Message,
@@ -34,6 +34,7 @@ import type { FoundPerson } from "@/lib/sources/types";
 import { fetchWebsite } from "@/lib/sources/website";
 import { fetchYcCompany, searchYcDirectory } from "@/lib/sources/yc";
 import { rankInputFor, rankPerson } from "@/lib/rank";
+import { loadProducts, productForCompany } from "@/lib/seed";
 import {
   loadApiKey,
   loadRuntimeState,
@@ -104,7 +105,7 @@ export async function researchCompanyById(companyId: string) {
     .orderBy(desc(signals.strength), desc(signals.observedAt))
     .limit(12);
   const research = await researchCompany({
-    settings: await loadSettings(),
+    product: await productForCompany(company),
     company,
     signals: companySignals,
     website,
@@ -473,6 +474,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
     .limit(options.limit ?? 25);
 
   const settings = await loadSettings();
+  const productOf = await loadProducts();
   let drafted = 0;
   let closed = 0;
   const errors: string[] = [];
@@ -529,6 +531,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
         const context = await draftingContext(current);
         const draft = await draftStep({
           settings,
+          product: productOf(campaign.projectId),
           campaign,
           stepIndex: current.nextStep,
           person: current,
@@ -596,6 +599,7 @@ export async function redraft(messageId: string) {
   const context = await draftingContext(row.person);
   const draft = await draftStep({
     settings: await loadSettings(),
+    product: (await loadProducts())(row.campaign.projectId),
     campaign: row.campaign,
     stepIndex: row.message.step,
     person: row.person,
@@ -729,7 +733,7 @@ export async function sendMessage(
         ? first.subject.toLowerCase().startsWith("re:")
           ? first.subject
           : `Re: ${first.subject}`
-        : message.subject?.trim() || `${settings.productName} for ${person.name.split(/\s+/)[0]}`;
+        : message.subject?.trim() || `${(await campaignProduct(message.campaignId)).name} for ${person.name.split(/\s+/)[0]}`;
       const body = settings.signature.trim() ? `${message.body.trim()}\n\n${settings.signature.trim()}` : message.body.trim();
       const sent = await gmail.send({
         fromName: settings.senderName,
@@ -1049,7 +1053,7 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
 }
 
 // ── Keeping the CRM full ─────────────────────────────────────────────────────
-// Between visits the hourly job sources companies into each project from its
+// Between visits the hourly job sources companies into each category from its
 // audience, researches them, looks up size and funding for good fits, finds
 // their people (YC founder pages and Apollo search; LinkedIn searches stay on
 // the owner's click) and looks up a few verified emails for the best-ranked
@@ -1072,17 +1076,17 @@ export async function fillPipeline(deadline: number) {
   // A little under a day, so an hourly job lands on each audience daily.
   const sourcedAt = { ...state.sourcedAt };
   const audiences = await database
-    .select({ id: projects.id, name: projects.name, audience: projects.audience })
-    .from(projects)
-    .where(and(eq(projects.active, true), isNotNull(projects.audience)));
-  for (const project of audiences) {
-    const query = project.audience?.trim();
-    const last = sourcedAt[project.id];
+    .select({ id: categories.id, name: categories.name, audience: categories.audience })
+    .from(categories)
+    .where(and(eq(categories.active, true), isNotNull(categories.audience)));
+  for (const category of audiences) {
+    const query = category.audience?.trim();
+    const last = sourcedAt[category.id];
     if (!inTime() || !query || (last && Date.now() - Date.parse(last) < DAY - 60 * 60 * 1000)) continue;
     const found = await searchYcDirectory({ query, limit: 40 });
-    if (!found.companies.length && found.warnings[0]) problems.push(`Sourcing for ${project.name}: ${found.warnings[0]}`);
-    else done.sourced += (await ingest(found, { projectId: project.id })).newCompanies;
-    sourcedAt[project.id] = new Date().toISOString();
+    if (!found.companies.length && found.warnings[0]) problems.push(`Sourcing for ${category.name}: ${found.warnings[0]}`);
+    else done.sourced += (await ingest(found, { categoryId: category.id })).newCompanies;
+    sourcedAt[category.id] = new Date().toISOString();
     await saveRuntimeState({ sourcedAt });
   }
 
@@ -1245,6 +1249,11 @@ async function checkHealth(): Promise<string[]> {
 
 // Drizzle wraps driver errors as "Failed query: <sql>"; the cause is the part
 // worth showing.
+async function campaignProduct(campaignId: string | null) {
+  const [campaign] = campaignId ? await getDatabase().select({ projectId: campaigns.projectId }).from(campaigns).where(eq(campaigns.id, campaignId)).limit(1) : [];
+  return (await loadProducts())(campaign?.projectId);
+}
+
 function describeError(error: unknown): string {
   if (!(error instanceof Error)) return "drafting failed";
   const cause = error.cause instanceof Error ? error.cause.message : null;

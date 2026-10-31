@@ -13,7 +13,7 @@ import {
   enrollAction,
   findPeopleAction,
   includeAnywayAction,
-  moveToProjectAction,
+  moveToCategoryAction,
   researchAction,
   revealEmailAction,
   setCompanyStatusAction,
@@ -39,12 +39,12 @@ const STAGE_TONE = { new: "neutral", active: "blue", replied: "accent", meeting:
 export function CompanyView({
   data,
   campaigns,
-  projects,
+  categories,
   apollo,
 }: {
   data: CompanyData;
   campaigns: { id: string; name: string }[];
-  projects: { id: string; name: string }[];
+  categories: { id: string; name: string }[];
   apollo: boolean;
 }) {
   const { company } = data;
@@ -58,7 +58,7 @@ export function CompanyView({
     apolloUnknown?: boolean;
   };
   const funding = describeFunding(company);
-  const project = projects.find((option) => option.id === company.projectId);
+  const category = categories.find((option) => option.id === company.categoryId);
 
   const act = <T,>(work: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, onDone?: (data: T) => void) =>
     startTransition(async () => {
@@ -80,13 +80,13 @@ export function CompanyView({
       <div className="flex flex-col gap-5 border-b border-line pb-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 max-w-3xl">
           <p className="text-[12px] text-ink-muted">
-            {project ? (
-              <Link href={`/projects/${project.id}`} className="hover:text-ink">
-                ← {project.name}
+            {category ? (
+              <Link href={`/categories/${category.id}`} className="hover:text-ink">
+                ← {category.name}
               </Link>
             ) : (
-              <Link href="/prospects?project=none" className="hover:text-ink">
-                ← No project
+              <Link href="/prospects?category=none" className="hover:text-ink">
+                ← No category
               </Link>
             )}
           </p>
@@ -133,18 +133,18 @@ export function CompanyView({
           >
             {company.status === "archived" ? "Restore" : "Archive"}
           </Button>
-          {projects.length ? (
+          {categories.length ? (
             <Select
-              aria-label="Project"
-              value={company.projectId ?? ""}
+              aria-label="Category"
+              value={company.categoryId ?? ""}
               disabled={pending}
               onChange={(event) =>
-                act(() => moveToProjectAction([company.id], event.target.value || null), () => toast.success("Moved"))
+                act(() => moveToCategoryAction([company.id], event.target.value || null), () => toast.success("Moved"))
               }
               className="h-9 w-auto text-[13px]"
             >
-              <option value="">No project</option>
-              {projects.map((option) => (
+              <option value="">No category</option>
+              {categories.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name}
                 </option>
@@ -297,7 +297,7 @@ export function CompanyView({
                           person={person}
                           messages={data.messages.filter((message) => message.personId === person.id)}
                           campaigns={campaigns}
-                          defaultCampaignId={data.projectCampaignId}
+                          defaultCampaignId={data.categoryCampaignId}
                           apollo={apollo}
                         />
                       ))}

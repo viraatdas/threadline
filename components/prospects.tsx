@@ -11,21 +11,21 @@ export function Prospects({
   view,
   sort,
   q,
-  project,
+  category,
   campaigns,
-  projects,
+  categories,
   apollo,
 }: {
   rows: ProspectRow[];
   view: string;
   sort: string;
   q: string;
-  project: string;
+  category: string;
   campaigns: { id: string; name: string }[];
-  projects: { id: string; name: string }[];
+  categories: { id: string; name: string }[];
   apollo: boolean;
 }) {
-  const scopes = [{ id: "", name: "All projects" }, ...projects, { id: "none", name: "No project" }];
+  const scopes = [{ id: "", name: "All categories" }, ...categories, { id: "none", name: "No category" }];
   return (
     <div>
       <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
@@ -43,26 +43,26 @@ export function Prospects({
         </Link>
       </div>
 
-      <nav aria-label="Projects" className="flex flex-wrap gap-x-4 gap-y-1 pt-4 text-[13px]">
+      <nav aria-label="Categories" className="flex flex-wrap gap-x-4 gap-y-1 pt-4 text-[13px]">
         {scopes.map((scope) => (
           <Link
             key={scope.id || "all"}
-            href={scope.id ? `/prospects?project=${scope.id}` : "/prospects"}
-            aria-current={project === scope.id ? "page" : undefined}
-            className={cn(project === scope.id ? "font-medium text-ink" : "text-ink-muted hover:text-ink")}
+            href={scope.id ? `/prospects?category=${scope.id}` : "/prospects"}
+            aria-current={category === scope.id ? "page" : undefined}
+            className={cn(category === scope.id ? "font-medium text-ink" : "text-ink-muted hover:text-ink")}
           >
             {scope.name}
           </Link>
         ))}
       </nav>
 
-      <ProspectFilters basePath="/prospects" params={{ view, sort, q, project }} />
+      <ProspectFilters basePath="/prospects" params={{ view, sort, q, category }} />
       <ProspectTable
         rows={rows}
         view={view}
         campaigns={campaigns}
-        projects={projects}
-        showProject
+        categories={categories}
+        showCategory
         apollo={apollo}
         empty={
           <>

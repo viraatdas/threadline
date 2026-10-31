@@ -20,7 +20,7 @@ Find → Research → Enroll → Approve → Reply.
 - **Find** companies with evidence of Mac pain: GitHub workflows on macOS
   runners, YC companies shipping Apple-platform apps or agents, Hacker News
   launches, people posting about it on X (via `bird`), Bookface via the YC
-  CLI, pasted lists. Group them into projects, one per kind of company.
+  CLI, pasted lists. A project per product (Offstage), holding categories of companies.
 - **Research** reads their site and signals and scores fit 0–100 with a
   one-line reason and a concrete hook; Apollo adds size and funding; each
   company shows its decision makers and champions and where it stands.
@@ -34,7 +34,7 @@ Find → Research → Enroll → Approve → Reply.
 1. Evidence first: every company shows why it surfaced; every draft opens with
    something specific and true.
 2. Human authority: AI drafts, the owner sends. Nothing leaves without a click.
-3. Small and legible: six pages, eight tables, one hourly job.
+3. Small and legible: six pages, nine tables, one hourly job.
 4. Respect the recipient: low daily limits, stop on reply, no harvested GitHub
    emails, unverified addresses flagged.
 

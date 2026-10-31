@@ -6,8 +6,8 @@ import { z } from "zod";
 
 import { assertOwner } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/client";
-import { campaigns, companies, people, projects } from "@/lib/db/schema";
-import { campaignStepSchema, PERSON_STAGES, settingsSchema } from "@/lib/domain";
+import { campaigns, categories, companies, people, projects } from "@/lib/db/schema";
+import { campaignStepSchema, PERSON_STAGES, productSchema, settingsSchema } from "@/lib/domain";
 import {
   enrichCompany,
   enroll,
@@ -53,7 +53,7 @@ async function run<T>(work: () => Promise<T>, paths: string[] = []): Promise<Act
 
 const uuid = z.string().uuid();
 const uuids = z.array(uuid).min(1).max(200);
-const COMPANY_PATHS = ["/prospects", "/prospects/[id]", "/projects", "/projects/[id]"];
+const COMPANY_PATHS = ["/prospects", "/prospects/[id]", "/projects", "/projects/[id]", "/categories/[id]"];
 
 // ── Find ────────────────────────────────────────────────────────────────────
 
@@ -67,11 +67,11 @@ const findInput = z.discriminatedUnion("source", [
 
 export async function findAction(
   input: z.input<typeof findInput>,
-  projectId?: string | null,
+  categoryId?: string | null,
 ): Promise<ActionResult<IngestSummary & { warnings: string[] }>> {
   return run(async () => {
     const parsed = findInput.parse(input);
-    const project = projectId ? uuid.parse(projectId) : null;
+    const category = categoryId ? uuid.parse(categoryId) : null;
     let result: FindResult;
     switch (parsed.source) {
       case "yc":
@@ -98,9 +98,9 @@ export async function findAction(
         result = parseManualImport(parsed.text);
         break;
     }
-    const summary = await ingest(result, { projectId: project });
+    const summary = await ingest(result, { categoryId: category });
     return { ...summary, warnings: result.warnings };
-  }, ["/prospects", "/projects", "/projects/[id]", "/find"]);
+  }, ["/prospects", "/projects", "/projects/[id]", "/categories/[id]", "/find"]);
 }
 
 // ── Companies & people ──────────────────────────────────────────────────────
@@ -242,11 +242,11 @@ export async function setCompanyStatusAction(companyIds: string[], status: "new"
   }, COMPANY_PATHS);
 }
 
-export async function moveToProjectAction(companyIds: string[], projectId: string | null) {
+export async function moveToCategoryAction(companyIds: string[], categoryId: string | null) {
   return run(async () => {
     await getDatabase()
       .update(companies)
-      .set({ projectId: projectId ? uuid.parse(projectId) : null, updatedAt: new Date() })
+      .set({ categoryId: categoryId ? uuid.parse(categoryId) : null, updatedAt: new Date() })
       .where(inArray(companies.id, uuids.parse(companyIds)));
   }, COMPANY_PATHS);
 }
@@ -357,10 +357,30 @@ export async function saveCampaignAction(input: z.input<typeof campaignInput>) {
 }
 
 // ── Projects ────────────────────────────────────────────────────────────────
+// A project is a product being sold: its pitch and ideal customer drive
+// research and drafts for its categories and campaigns.
 
-const projectInput = z.object({
+const projectInput = productSchema.extend({ id: uuid.optional() });
+
+export async function saveProjectAction(input: z.input<typeof projectInput>) {
+  return run(async () => {
+    const { id, ...values } = projectInput.parse(input);
+    const database = getDatabase();
+    if (id) {
+      await database.update(projects).set({ ...values, updatedAt: new Date() }).where(eq(projects.id, id));
+      return id;
+    }
+    const [created] = await database.insert(projects).values(values).returning({ id: projects.id });
+    return created!.id;
+  }, ["/projects", "/projects/[id]"]);
+}
+
+// ── Categories ────────────────────────────────────────────────────────────────
+
+const categoryInput = z.object({
   id: uuid.optional(),
-  name: z.string().trim().min(1, "Give the project a name.").max(120),
+  projectId: uuid.nullable().default(null),
+  name: z.string().trim().min(1, "Give the category a name.").max(120),
   description: z.string().trim().max(1000).default(""),
   // YC directory phrases the hourly job sources new companies from.
   audience: z.string().trim().max(500).default(""),
@@ -368,10 +388,11 @@ const projectInput = z.object({
   active: z.boolean().default(true),
 });
 
-export async function saveProjectAction(input: z.input<typeof projectInput>) {
+export async function saveCategoryAction(input: z.input<typeof categoryInput>) {
   return run(async () => {
-    const parsed = projectInput.parse(input);
+    const parsed = categoryInput.parse(input);
     const values = {
+      ...(parsed.projectId ? { projectId: parsed.projectId } : {}),
       name: parsed.name,
       description: parsed.description || null,
       audience: parsed.audience || null,
@@ -380,19 +401,19 @@ export async function saveProjectAction(input: z.input<typeof projectInput>) {
     };
     const database = getDatabase();
     if (parsed.id) {
-      await database.update(projects).set({ ...values, updatedAt: new Date() }).where(eq(projects.id, parsed.id));
+      await database.update(categories).set({ ...values, updatedAt: new Date() }).where(eq(categories.id, parsed.id));
       return parsed.id;
     }
-    const [created] = await database.insert(projects).values(values).returning({ id: projects.id });
+    const [created] = await database.insert(categories).values(values).returning({ id: categories.id });
     return created!.id;
-  }, ["/projects", "/projects/[id]", "/prospects", "/campaigns/[id]"]);
+  }, ["/projects", "/projects/[id]", "/categories/[id]", "/prospects", "/campaigns/[id]"]);
 }
 
-// Its companies stay on file, just without a project.
-export async function deleteProjectAction(projectId: string) {
+// Its companies stay on file, just without a category.
+export async function deleteCategoryAction(categoryId: string) {
   return run(async () => {
-    await getDatabase().delete(projects).where(eq(projects.id, uuid.parse(projectId)));
-  }, ["/projects", "/prospects", "/campaigns/[id]"]);
+    await getDatabase().delete(categories).where(eq(categories.id, uuid.parse(categoryId)));
+  }, ["/projects", "/projects/[id]", "/prospects", "/campaigns/[id]"]);
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

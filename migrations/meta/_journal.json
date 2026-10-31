@@ -29,6 +29,13 @@
       "when": 1793441000600,
       "tag": "0003_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793442615392,
+      "tag": "0004_offstage_project",
+      "breakpoints": true
     }
   ]
 }

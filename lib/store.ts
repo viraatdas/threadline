@@ -146,7 +146,7 @@ interface RuntimeState {
   // touch" check reads it.
   linkedinConversations?: { name: string; when?: string }[];
   linkedinConversationsAt?: string;
-  // The hourly fill (engine fillPipeline): when each project's audience was
+  // The hourly fill (engine fillPipeline): when each category's audience was
   // last searched, and today's Apollo email and company lookups against the
   // daily caps.
   sourcedAt?: Record<string, string>;

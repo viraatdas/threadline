@@ -57,32 +57,33 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
 | Path | Owns |
 | --- | --- |
 | `lib/domain.ts` | Stages, channels, campaign step schema, settings schema + Offstage defaults, the default campaign. |
-| `lib/db/schema.ts` | 8 tables: `connections`, `settings`, `projects`, `companies`, `people`, `signals`, `campaigns`, `messages`. A company belongs to at most one project (`companies.project_id`) and carries firmographics from Apollo (`team_size`, `engineers`, `funding_stage`, `funding_date`, `total_funding`, `founded_year`, `industry`, `enriched_at`). Text columns typed in TS — no pg enums. |
+| `lib/db/schema.ts` | 9 tables: `connections`, `settings`, `projects`, `categories`, `companies`, `people`, `signals`, `campaigns`, `messages`. A project is a product being sold (name, URL, pitch, ICP: what research and drafts use); campaigns and categories belong to one (`project_id`). A company belongs to at most one category (`companies.category_id`) and carries firmographics from Apollo (`team_size`, `engineers`, `funding_stage`, `funding_date`, `total_funding`, `founded_year`, `industry`, `enriched_at`). Text columns typed in TS — no pg enums. |
 | `lib/sources/` | Pure fetch+parse finders returning `FindResult` (`types.ts`): `yc.ts` (YC directory, YC company pages → founders, YC CLI JSON), `github.ts` (macOS CI workflows), `hn.ts`, `x.ts` (parses `bird search --json-full`: poster → person, bio link → company), `website.ts` (SSRF-guarded scrape), `apollo.ts` (people search, email lookup by id, company size and funding), `email-guess.ts`. Never touch the DB. |
 | `lib/ingest.ts` | Upserts `FindResult`s: dedupes companies by domain/GitHub login/YC slug, people by email/LinkedIn/name-at-company, signals by `dedupeKey`. Fills gaps only. |
 | `lib/engine.ts` | Research, find people, enroll, draft due steps, send, skip, reply/bounce detection, `refresh()`. |
 | `lib/ai.ts` | `researchCompany` (Haiku: score 0–100, fit, hook, titles) and `draftStep` (Sonnet). |
 | `lib/gmail.ts` | OAuth (`gmail.send` + `gmail.readonly`), token refresh, MIME building, threaded sends, reply/bounce lookup. Plain fetch, no googleapis. |
 | `lib/linkedin.ts` | Client for our browser worker (`BROWSER_WORKER_URL`/`_TOKEN`): one narrowly worded agent run per LinkedIn action (invite, message, people search, read-only inbox check) with a step cap and a JSON output schema. Runs are async: queue → poll. |
-| `lib/queries.ts` | Read-side loaders for each page; `loadProspects` returns companies as accounts (firmographics, where they stand, top 3 key stakeholders: deciders first, then champions, by rank); `loadProjects` counts per project; `loadPeople` ranks everyone and computes reply rates by role/channel/campaign. |
+| `lib/queries.ts` | Read-side loaders for each page; `loadProspects` returns companies as accounts (firmographics, where they stand, top 3 key stakeholders: deciders first, then champions, by rank); `loadProjects`/`loadProject` give each project its categories (with counts) and campaigns; `loadPeople` ranks everyone and computes reply rates by role/channel/campaign. |
 | `lib/rank.ts` | Client-safe person ranking, stakeholder roles and reply-rate lifts. |
 | `lib/store.ts` | Settings, runtime state, sealed connections, API keys (DB first, env fallback). |
-| `app/(app)/` | Pages: Today (`/`), Find, Projects (+ `[id]`: that project's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by project; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Campaigns (+ `[id]`: members, best candidates), Settings; `actions.ts` holds every mutation. The nav shows Projects; Prospects sits under it. |
-| `app/api/` | Auth, `integrations/gmail/{connect,callback}`, `cron` (daily refresh), `import` (CLI push; `?project=<name or id>` files new companies under a project), `linkedin/login/screen` (frames of the worker's sign-in view, owner only). |
+| `app/(app)/` | Pages: Today (`/`), Find, Projects (`/projects`; `[id]`: the product pitch, its categories with counts, its campaigns), categories (`/categories/[id]`: that category's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by category; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Campaigns (+ `[id]`: members, best candidates), Settings (sender and limits); `actions.ts` holds every mutation. The nav shows Projects; categories and prospects sit under it. |
+| `app/api/` | Auth, `integrations/gmail/{connect,callback}`, `cron` (daily refresh), `import` (CLI push; `?category=<name or id>` files new companies under a category), `linkedin/login/screen` (frames of the worker's sign-in view, owner only). |
 | `browser/` | The self-hosted LinkedIn browser: open-source browser-use + Chromium under Xvfb on Fly (`threadline-browser`). Starlette API (`/runs`, `/status`, `/login*` sign-in view, `DELETE /session`), one run at a time, browser profile on a volume. Chromium exits only through Tailscale (SOCKS5 → the owner's exit node). Deploy with `fly deploy` from `browser/`. |
 | `components/` | One client component per page + `ui.tsx` primitives + `shell/`. |
-| `scripts/scout.ts` | Local CLI: `pnpm scout yc|yc-json|github|hn|x [--project "Name"]` using the owner's own `yc`/`gh`/`bird` logins, pushing to `/api/import`. |
+| `scripts/scout.ts` | Local CLI: `pnpm scout yc|yc-json|github|hn|x [--category "Name"]` using the owner's own `yc`/`gh`/`bird` logins, pushing to `/api/import`. |
 
 ## How a prospect moves
 
 1. **Find** (`findAction` or `pnpm scout`) → `ingest` → companies + signals
    (+ people when the source has them). Find's "Add to" picker (or
-   `--project`) files new companies, and ones not yet in a project, under a
-   project; a company already filed elsewhere stays put. Companies move
-   between projects from the prospect table or the company page.
+   `--category`) files new companies, and ones not yet in a category, under a
+   category; a company already filed elsewhere stays put. Companies move
+   between categories from the prospect table or the company page.
 2. **Research** (`researchCompanyById`): fetch website, check the GitHub org
    for macOS workflows if a token exists, add a `website` signal, then Haiku
-   scores fit and writes a hook.
+   scores fit against the pitch of the company's project (via its category)
+   and writes a hook. Drafts use the campaign's project.
 3. **Find people** (`findPeopleForCompany`): YC founder page → Apollo (if key)
    → LinkedIn search (if connected, only when <2 found). Missing emails get a
    `first@domain` guess (only if the domain has MX), marked `guessed`.
@@ -112,8 +113,8 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    What it finds, plus any refresh errors, goes to `runtime.health` and shows
    as "Needs attention" on Today, as does a refresh older than 3h.
 8. **Hourly fill** (cron only, `fillPipeline`, bounded to ~230s): source each
-   active project's `audience` from the YC directory daily (new companies are
-   filed under that project), research up to 8 unresearched companies, look up
+   active category's `audience` from the YC directory daily (new companies are
+   filed under that category), research up to 8 unresearched companies, look up
    size and funding for companies scoring 60+ (Apollo organization lookup, one
    credit each, 10/day, `runtime.apolloCompanyLookups`; a company Apollo
    doesn't know is stamped `metadata.apolloUnknown` and not asked again), find
@@ -149,7 +150,7 @@ pnpm dev        pnpm build      pnpm lint       pnpm typecheck
 pnpm test       # vitest: sources, units, engine integration (PGlite, or real
                 # Postgres when TEST_DATABASE_URL is set — that DB is wiped)
 pnpm db:generate  pnpm db:migrate  pnpm db:check
-pnpm scout <yc|yc-json|github|hn|x> [args] [--dry] [--project "Name"]
+pnpm scout <yc|yc-json|github|hn|x> [args] [--dry] [--category "Name"]
 pnpm check      # lint + typecheck + db:check + test + build — before any deploy
 ```
 

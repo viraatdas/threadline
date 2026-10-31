@@ -25,9 +25,11 @@ See `AGENTS.md` for how it works and `PRODUCT.md` for why.
    x.com in your browser, and check `bird whoami`; `bird` reads those cookies
    locally and nothing about X is stored on the server.
 
-2. **Projects** — one per kind of company you sell to (add `--project "Name"`
-   to `pnpm scout`, or pick it on Find). Open a project: its prospects with
-   size, latest funding, key stakeholders and status. Select companies →
+2. **Projects** — one per product (a fresh install starts with Offstage: its
+   pitch, three campaigns and three categories). Inside, a category per kind of
+   company you sell to (add `--category "Name"` to `pnpm scout`, or pick it on
+   Find). Open a category: its prospects with size, latest funding, key
+   stakeholders and status. Select companies →
    *Research* / *Get size & funding* / *Find people* → *Enroll their people*.
 3. **Today** — edit and send each draft. X DMs open in X prefilled (you press
    send there). *Check replies* (also runs daily at 15:00 UTC) detects email

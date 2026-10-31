@@ -1,11 +1,11 @@
 import { Find } from "@/components/find";
-import { loadProjectOptions, sourceAvailability } from "@/lib/queries";
+import { loadCategoryOptions, sourceAvailability } from "@/lib/queries";
 
 export const metadata = { title: "Find" };
 export const maxDuration = 300;
 
-export default async function FindPage({ searchParams }: { searchParams: Promise<{ project?: string }> }) {
-  const { project = "" } = await searchParams;
-  const [availability, projects] = await Promise.all([sourceAvailability(), loadProjectOptions()]);
-  return <Find availability={availability} projects={projects} project={projects.some((option) => option.id === project) ? project : ""} />;
+export default async function FindPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
+  const { category = "" } = await searchParams;
+  const [availability, categories] = await Promise.all([sourceAvailability(), loadCategoryOptions()]);
+  return <Find availability={availability} categories={categories} category={categories.some((option) => option.id === category) ? category : ""} />;
 }

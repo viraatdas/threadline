@@ -32,23 +32,23 @@ export function CampaignView({
           </h1>
           <p className="mt-2 text-[13px] leading-6 text-ink-muted">{campaign.angle}</p>
           <p className="mt-1 text-[12px] text-ink-faint">
-            {data.projects.length ? (
+            {data.categories.length ? (
               <>
                 Default sequence for{" "}
-                {data.projects.map((project, index) => (
-                  <span key={project.id}>
+                {data.categories.map((category, index) => (
+                  <span key={category.id}>
                     {index ? ", " : ""}
-                    <Link href={`/projects/${project.id}`} className="font-medium text-accent-strong hover:underline">
-                      {project.name}
+                    <Link href={`/categories/${category.id}`} className="font-medium text-accent-strong hover:underline">
+                      {category.name}
                     </Link>
                   </span>
                 ))}
               </>
             ) : (
               <>
-                No project uses this as its sequence yet. Set it on a{" "}
+                No category uses this as its sequence yet. Set it on a category in{" "}
                 <Link href="/projects" className="font-medium text-accent-strong hover:underline">
-                  project
+                  Projects
                 </Link>
                 .
               </>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -20,7 +21,7 @@ export function SettingsView({ data, notice }: { data: SettingsData; notice?: { 
       {notice?.gmail === "connected" ? <p className="mt-4"><Status tone="accent">Gmail connected.</Status></p> : null}
       {notice?.gmail === "error" ? <p className="mt-4"><Status tone="danger">Gmail connection failed: {notice.reason ?? "unknown error"}</Status></p> : null}
       <Connections data={data} />
-      <ProductForm settings={data.settings} />
+      <SendingForm settings={data.settings} />
     </div>
   );
 }
@@ -188,11 +189,11 @@ function Connections({ data }: { data: SettingsData }) {
   );
 }
 
-function ProductForm({ settings }: { settings: Settings }) {
+function SendingForm({ settings }: { settings: Settings }) {
   const router = useRouter();
   const [form, setForm] = useState(settings);
   const [pending, startTransition] = useTransition();
-  const text = (key: "productName" | "productUrl" | "senderName") => ({
+  const text = (key: "senderName") => ({
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
@@ -214,19 +215,14 @@ function ProductForm({ settings }: { settings: Settings }) {
         });
       }}
     >
-      <Section title="Product" description="Research scores prospects against this, and every draft is written from it.">
-        <div className="grid max-w-3xl gap-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Name"><Input {...text("productName")} required /></Field>
-            <Field label="URL"><Input {...text("productUrl")} type="url" required /></Field>
-          </div>
-          <Field label="Pitch" hint="What it is, what it costs, why it’s better. Facts the drafts can use.">
-            <Textarea rows={6} value={form.pitch} onChange={(event) => setForm({ ...form, pitch: event.target.value })} required />
-          </Field>
-          <Field label="Ideal customer" hint="Who buys and which titles to contact.">
-            <Textarea rows={4} value={form.icp} onChange={(event) => setForm({ ...form, icp: event.target.value })} required />
-          </Field>
-        </div>
+      <Section title="Product">
+        <p className="text-[13px] text-ink-muted">
+          The pitch and ideal customer now live on each project in{" "}
+          <Link href="/projects" className="font-medium text-accent-strong hover:underline">
+            Projects
+          </Link>
+          .
+        </p>
       </Section>
       <Section title="Sending">
         <div className="grid max-w-3xl gap-4">

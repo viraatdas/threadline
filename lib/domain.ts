@@ -25,11 +25,17 @@ export const campaignStepSchema = z.object({
 });
 export type CampaignStep = z.infer<typeof campaignStepSchema>;
 
-export const settingsSchema = z.object({
-  productName: z.string().trim().min(1).max(80),
-  productUrl: z.string().trim().url(),
+// A project is the product being sold: research scores companies against
+// its pitch and ICP, and drafts are written from them.
+export const productSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  url: z.string().trim().url(),
   pitch: z.string().trim().min(1).max(2000),
   icp: z.string().trim().min(1).max(2000),
+});
+export type Product = z.infer<typeof productSchema>;
+
+export const settingsSchema = z.object({
   senderName: z.string().trim().min(1).max(120),
   // Appended to every email, never written by the model.
   signature: z.string().max(600),
@@ -40,9 +46,9 @@ export const settingsSchema = z.object({
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
-export const DEFAULT_SETTINGS: Settings = {
-  productName: "Offstage",
-  productUrl: "https://offstage.cloud",
+export const DEFAULT_PROJECT: Product = {
+  name: "Offstage",
+  url: "https://offstage.cloud",
   pitch: [
     "Offstage gives agents and CI their own Mac: real macOS sandboxes (Mac Studio M5 Max, 128 GB, macOS 27, Xcode 27.2) behind a small API and SDK.",
     "Agents get a Mac from one setup prompt in Claude Code, Codex, or Cursor; they can run xcodebuild, swift test, simctl, drive desktop apps, and take screenshots.",
@@ -54,6 +60,9 @@ export const DEFAULT_SETTINGS: Settings = {
     "Companies building AI agents that need to build, test, or operate Apple-platform software, or computer-use agents that need a real desktop.",
     "Best contacts: founders, CTOs, heads of engineering/platform/mobile, iOS leads, DevOps/infra owners.",
   ].join("\n"),
+};
+
+export const DEFAULT_SETTINGS: Settings = {
   senderName: "Viraat",
   signature: "Viraat\nOffstage · https://offstage.cloud",
   dailyEmailLimit: 40,
@@ -86,6 +95,41 @@ export const X_CAMPAIGN = {
     { channel: "x_dm", waitDays: 5, guidance: "Short, friendly last nudge with one concrete detail (setup is one line). No guilt." },
   ] satisfies CampaignStep[],
 };
+
+// For companies building agents that need to drive or build on a real Mac.
+export const AGENT_CAMPAIGN = {
+  name: "Agents that need a Mac",
+  angle:
+    "They build AI agents that write, build or test Apple-platform software, or computer-use agents that need a real desktop. Offstage gives every agent session its own fresh Mac (M5 Max, Xcode 27.2) from one setup prompt in Claude Code, Codex or Cursor, at $0.78/hr per second. Lead with what their agent does.",
+  steps: [
+    { channel: "email", waitDays: 0, guidance: "Name what their agent does and where a real Mac fits. One sentence on Offstage, one question." },
+    { channel: "linkedin_invite", waitDays: 2, guidance: "Short note about their agent. No pitch beyond one line." },
+    { channel: "email", waitDays: 4, guidance: "Reply in thread with one concrete detail: setup is one prompt, $5 free credit. Two sentences." },
+  ] satisfies CampaignStep[],
+};
+
+// What a fresh install's Offstage project starts with. `campaign` names the
+// default campaign each category enrolls into.
+export const DEFAULT_CATEGORIES = [
+  {
+    name: "Mac CI pain",
+    description: "Teams shipping iOS/macOS apps or running Mac CI: they feel slow, expensive Mac builds.",
+    audience: "ios, macos, mobile app, swift, iphone, ipad, app store, react native, xcode",
+    campaign: DEFAULT_CAMPAIGN.name,
+  },
+  {
+    name: "Agents that need a Mac",
+    description: "Companies building computer-use or coding agents that need a real Mac to build, test or drive apps.",
+    audience: "computer use, desktop agent, browser agent, coding agent, computer-use agent",
+    campaign: AGENT_CAMPAIGN.name,
+  },
+  {
+    name: "Posted Mac pain on X",
+    description: "People who posted about slow Mac CI, Xcode Cloud or buying Mac minis for agents, found with bird. Reach them by DM.",
+    audience: null,
+    campaign: X_CAMPAIGN.name,
+  },
+] as const;
 
 // Contact the owner has had outside Threadline, stored on people.metadata.inTouch
 // by the engine's check at enroll and before each send.

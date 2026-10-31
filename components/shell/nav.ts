@@ -9,6 +9,8 @@ export const navigation = [
   { label: "Settings", href: "/settings", icon: Settings2 },
 ] as const;
 
-// Prospects and company pages live under Projects.
+// Categories, prospects and company pages live under Projects.
 export const isActive = (pathname: string, href: string) =>
-  href === "/" ? pathname === "/" : pathname.startsWith(href) || (href === "/projects" && pathname.startsWith("/prospects"));
+  href === "/"
+    ? pathname === "/"
+    : pathname.startsWith(href) || (href === "/projects" && (pathname.startsWith("/categories") || pathname.startsWith("/prospects")));

@@ -10,7 +10,7 @@ import {
   enrichCompaniesAction,
   enrollCompaniesAction,
   findPeopleForCompaniesAction,
-  moveToProjectAction,
+  moveToCategoryAction,
   researchAction,
   setCompanyStatusAction,
 } from "@/app/(app)/actions";
@@ -32,11 +32,11 @@ const PIPELINE_TONE: Record<CompanyPipeline, "accent" | "blue" | "neutral" | "wa
 };
 
 // Views and sort as links, so the address bar reproduces the list.
-export function ProspectFilters({ basePath, params }: { basePath: string; params: { view: string; sort: string; q: string; project?: string } }) {
+export function ProspectFilters({ basePath, params }: { basePath: string; params: { view: string; sort: string; q: string; category?: string } }) {
   const href = (patch: Partial<typeof params>) => {
     const next = { ...params, ...patch };
     const search = new URLSearchParams();
-    if (next.project) search.set("project", next.project);
+    if (next.category) search.set("category", next.category);
     if (next.view !== "all") search.set("view", next.view);
     if (next.sort !== "fit") search.set("sort", next.sort);
     if (next.q) search.set("q", next.q);
@@ -86,25 +86,25 @@ export function ProspectTable({
   rows,
   view,
   campaigns,
-  projects,
+  categories,
   defaultCampaignId,
-  showProject,
+  showCategory,
   apollo,
   empty,
 }: {
   rows: ProspectRow[];
   view: string;
   campaigns: Option[];
-  projects: Option[];
+  categories: Option[];
   defaultCampaignId?: string | undefined;
-  showProject?: boolean;
+  showCategory?: boolean;
   apollo: boolean;
   empty: ReactNode;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [campaignId, setCampaignId] = useState(defaultCampaignId ?? campaigns[0]?.id ?? "");
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "");
   const [pending, startTransition] = useTransition();
   const ids = [...selected];
   const allSelected = rows.length > 0 && rows.every((row) => selected.has(row.id));
@@ -184,17 +184,17 @@ export function ProspectTable({
               </Button>
             </span>
           ) : null}
-          {projects.length ? (
+          {categories.length ? (
             <span className="inline-flex items-center gap-1">
-              <Select aria-label="Project" value={projectId} onChange={(event) => setProjectId(event.target.value)} className="h-8 w-auto text-[12px]">
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
+              <Select aria-label="Category" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="h-8 w-auto text-[12px]">
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
                   </option>
                 ))}
-                <option value="">No project</option>
+                <option value="">No category</option>
               </Select>
-              <Button size="sm" disabled={pending} onClick={() => act(() => moveToProjectAction(ids, projectId || null), () => "Moved")}>
+              <Button size="sm" disabled={pending} onClick={() => act(() => moveToCategoryAction(ids, categoryId || null), () => "Moved")}>
                 Move
               </Button>
             </span>
@@ -255,9 +255,9 @@ export function ProspectTable({
                     <p className="truncate text-[12px] text-ink-muted">
                       {[row.domain, row.ycBatch ? `YC ${row.ycBatch}` : null, row.location].filter(Boolean).join(" · ") || row.source}
                     </p>
-                    {showProject && row.project ? (
-                      <Link href={`/projects/${row.project.id}`} className="text-[12px] text-ink-faint hover:text-ink">
-                        {row.project.name}
+                    {showCategory && row.category ? (
+                      <Link href={`/categories/${row.category.id}`} className="text-[12px] text-ink-faint hover:text-ink">
+                        {row.category.name}
                       </Link>
                     ) : null}
                     {row.fitSummary ? (

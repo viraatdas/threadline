@@ -77,8 +77,8 @@ export interface IngestSummary {
   companyIds: string[];
 }
 
-// projectId files new companies (and ones not yet in a project) under it.
-export async function ingest(result: FindResult, options: { projectId?: string | null } = {}): Promise<IngestSummary> {
+// categoryId files new companies (and ones not yet in a category) under it.
+export async function ingest(result: FindResult, options: { categoryId?: string | null } = {}): Promise<IngestSummary> {
   const summary: IngestSummary = {
     companies: 0,
     newCompanies: 0,
@@ -88,7 +88,7 @@ export async function ingest(result: FindResult, options: { projectId?: string |
     companyIds: [],
   };
   for (const found of result.companies) {
-    const { company, created } = await upsertCompany(found, result.source, options.projectId ?? null);
+    const { company, created } = await upsertCompany(found, result.source, options.categoryId ?? null);
     summary.companies += 1;
     summary.companyIds.push(company.id);
     if (created) summary.newCompanies += 1;
@@ -102,7 +102,7 @@ export async function ingest(result: FindResult, options: { projectId?: string |
   return summary;
 }
 
-async function upsertCompany(found: FoundCompany, source: string, projectId: string | null): Promise<{ company: Company; created: boolean }> {
+async function upsertCompany(found: FoundCompany, source: string, categoryId: string | null): Promise<{ company: Company; created: boolean }> {
   const database = getDatabase();
   const identities: SQL[] = [];
   if (found.domain) identities.push(eq(companies.domain, found.domain));
@@ -126,7 +126,7 @@ async function upsertCompany(found: FoundCompany, source: string, projectId: str
         githubLogin: found.githubLogin ?? null,
         ycSlug: found.ycSlug ?? null,
         ycBatch: found.ycBatch ?? null,
-        projectId,
+        categoryId,
         source,
       })
       .returning();
@@ -149,7 +149,7 @@ async function upsertCompany(found: FoundCompany, source: string, projectId: str
       githubLogin: existing.githubLogin ?? claimed("githubLogin", found.githubLogin),
       ycSlug: existing.ycSlug ?? claimed("ycSlug", found.ycSlug),
       ycBatch: existing.ycBatch ?? found.ycBatch ?? null,
-      projectId: existing.projectId ?? projectId,
+      categoryId: existing.categoryId ?? categoryId,
       updatedAt: new Date(),
     })
     .where(eq(companies.id, existing.id))

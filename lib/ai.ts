@@ -5,7 +5,7 @@ import { generateObject, type LanguageModel } from "ai";
 import { z } from "zod";
 
 import type { Company, Message, Person, Signal } from "@/lib/db/schema";
-import type { CampaignStep, Settings } from "@/lib/domain";
+import type { CampaignStep, Product, Settings } from "@/lib/domain";
 import type { WebsiteSnapshot } from "@/lib/sources/website";
 
 // OpenRouter when OPENROUTER_API_KEY is set (the gateway's free tier can't
@@ -35,12 +35,8 @@ const SYSTEM = [
   "Never invent facts about the prospect. If evidence is thin, say less.",
 ].join(" ");
 
-function productBlock(settings: Settings) {
-  return [
-    `Product: ${settings.productName} (${settings.productUrl})`,
-    `Pitch:\n${settings.pitch}`,
-    `Ideal customer:\n${settings.icp}`,
-  ].join("\n");
+function productBlock(product: Product) {
+  return [`Product: ${product.name} (${product.url})`, `Pitch:\n${product.pitch}`, `Ideal customer:\n${product.icp}`].join("\n");
 }
 
 function signalLines(signals: Pick<Signal, "kind" | "title" | "detail" | "strength">[]) {
@@ -61,7 +57,7 @@ export const researchSchema = z.object({
 export type Research = z.infer<typeof researchSchema>;
 
 export async function researchCompany(input: {
-  settings: Settings;
+  product: Product;
   company: Pick<Company, "name" | "domain" | "description" | "ycBatch" | "teamSize" | "location">;
   signals: Pick<Signal, "kind" | "title" | "detail" | "strength">[];
   website: WebsiteSnapshot | null;
@@ -90,7 +86,7 @@ export async function researchCompany(input: {
     schema: researchSchema,
     system: SYSTEM,
     prompt: [
-      productBlock(input.settings),
+      productBlock(input.product),
       "",
       "Score how likely this company is to buy the product in the next 90 days, 0–100.",
       "90+: concrete evidence they run macOS/iOS builds or Mac-dependent agents today (e.g. a macOS CI workflow). 60–89: they clearly ship Apple-platform software or build agents that need a desktop. 30–59: plausible but unconfirmed. Below 30: no real reason.",
@@ -118,6 +114,7 @@ const draftSchema = z.object({
 
 export async function draftStep(input: {
   settings: Settings;
+  product: Product;
   campaign: { name: string; angle: string; steps: CampaignStep[] };
   stepIndex: number;
   person: Pick<Person, "name" | "title" | "location">;
@@ -151,7 +148,7 @@ export async function draftStep(input: {
     schema: draftSchema,
     system: `${SYSTEM} You write like a busy technical founder: direct, specific, warm, zero marketing voice. Sender: ${input.settings.senderName}.`,
     prompt: [
-      productBlock(input.settings),
+      productBlock(input.product),
       "",
       `Campaign "${input.campaign.name}" angle:\n${input.campaign.angle}`,
       `This is step ${input.stepIndex + 1} of ${input.campaign.steps.length} (${step.channel}). Step guidance: ${step.guidance || "none"}`,

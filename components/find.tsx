@@ -25,21 +25,21 @@ const YC_PRESETS = [
   "developer tools, CI/CD, build infrastructure",
 ];
 
-// The project new companies are filed under (empty = no project).
-const ProjectContext = createContext("");
+// The category new companies are filed under (empty = no category).
+const CategoryContext = createContext("");
 
 export function Find({
   availability,
-  projects,
-  project: initialProject,
+  categories,
+  category: initialCategory,
 }: {
   availability: { github: boolean; linkedin: boolean; apollo: boolean };
-  projects: { id: string; name: string }[];
-  project: string;
+  categories: { id: string; name: string }[];
+  category: string;
 }) {
-  const [project, setProject] = useState(initialProject);
+  const [category, setCategory] = useState(initialCategory);
   return (
-    <ProjectContext value={project}>
+    <CategoryContext value={category}>
       <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Find</h1>
@@ -48,12 +48,12 @@ export function Find({
             that surfaced them; nothing is contacted until you enroll someone and approve the message.
           </p>
         </div>
-        {projects.length ? (
+        {categories.length ? (
           <label className="flex shrink-0 items-center gap-2 text-[13px] text-ink-muted">
             Add to
-            <Select value={project} onChange={(event) => setProject(event.target.value)} className="h-8 w-auto text-[13px]">
-              <option value="">No project</option>
-              {projects.map((option) => (
+            <Select value={category} onChange={(event) => setCategory(event.target.value)} className="h-8 w-auto text-[13px]">
+              <option value="">No category</option>
+              {categories.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name}
                 </option>
@@ -98,13 +98,13 @@ export function Find({
             {`npm i -g @jtsang/bird@0.8.1 && bird whoami
 pnpm scout x                      # default Mac-pain searches
 pnpm scout x "xcode cloud slow"   # your own (comma-separated)
-pnpm scout x --project "Posted Mac pain on X"   # file them under a project`}
+pnpm scout x --category "Posted Mac pain on X"   # file them under a category`}
           </pre>
         </SourceRow>
         <YcCli />
         <Manual />
       </div>
-    </ProjectContext>
+    </CategoryContext>
   );
 }
 
@@ -136,12 +136,12 @@ function SourceRow({
 type FindInput = Parameters<typeof findAction>[0];
 
 function useFind() {
-  const project = useContext(ProjectContext);
+  const category = useContext(CategoryContext);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [pending, startTransition] = useTransition();
   const run = (input: FindInput) =>
     startTransition(async () => {
-      const result = await findAction(input, project || null);
+      const result = await findAction(input, category || null);
       if (!result.ok) return void toast.error(result.error);
       setSummary(result.data);
       if (result.data.companies === 0) toast.message("Nothing new matched.");
