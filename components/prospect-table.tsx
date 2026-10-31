@@ -214,7 +214,7 @@ export function ProspectTable({
       ) : null}
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[1040px] border-collapse text-left text-[13px]">
+        <table className="w-full min-w-[1100px] table-fixed border-collapse text-left text-[13px]">
           <thead>
             <tr className="border-b border-line text-[12px] text-ink-muted">
               <th className="w-8 py-2 pr-2">
@@ -226,10 +226,10 @@ export function ProspectTable({
                   className="accent-[var(--accent)]"
                 />
               </th>
-              <th className="py-2 pr-4 font-medium">Company</th>
-              <th className="w-12 py-2 pr-4 font-medium">Fit</th>
-              <th className="w-28 py-2 pr-4 font-medium">Size</th>
-              <th className="w-40 py-2 pr-4 font-medium">Funding</th>
+              <th className="w-[26%] py-2 pr-4 font-medium">Company</th>
+              <th className="w-14 py-2 pr-4 font-medium">Fit</th>
+              <th className="w-36 py-2 pr-4 font-medium">Size</th>
+              <th className="w-48 py-2 pr-4 font-medium">Funding</th>
               <th className="py-2 pr-4 font-medium">Key stakeholders</th>
               <th className="w-32 py-2 font-medium">Status</th>
             </tr>
@@ -248,7 +248,7 @@ export function ProspectTable({
                       className="accent-[var(--accent)]"
                     />
                   </td>
-                  <td className="max-w-[300px] py-3 pr-4">
+                  <td className="py-3 pr-4">
                     <Link href={`/prospects/${row.id}`} className="font-medium text-ink hover:underline">
                       {row.name}
                     </Link>

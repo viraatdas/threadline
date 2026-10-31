@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ProjectView } from "@/components/project";
 import { loadCampaignOptions, loadProject, loadProjectOptions, loadProspects, sourceAvailability } from "@/lib/queries";
 
+export const metadata = { title: "Project" };
 export const maxDuration = 300;
 
 export default async function ProjectPage({
