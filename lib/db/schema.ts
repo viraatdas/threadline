@@ -77,6 +77,9 @@ export const categories = pgTable("categories", {
   // YC directory phrases, comma-separated. The hourly job adds matching
   // companies to this category (it never enrolls anyone).
   audience: text("audience"),
+  // The key stakeholders to find at this persona's companies: job titles,
+  // most likely buyer first. People search and ranking use them.
+  targetTitles: jsonb("target_titles").$type<string[]>().default([]).notNull(),
   campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
   active: boolean("active").default(true).notNull(),
   ...timestamps,

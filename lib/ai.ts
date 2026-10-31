@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { generateObject, type LanguageModel } from "ai";
+import { generateObject, generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 
 import type { Company, Message, Person, Signal } from "@/lib/db/schema";
@@ -130,6 +130,10 @@ export async function draftStep(input: {
   history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[];
   // How the owner already knows them (describeInTouch), when they do.
   inTouch?: string | undefined;
+  // What the CRM knows: the persona they were filed under, company facts
+  // (size, funding, …), their role, colleagues already written to, and the
+  // owner's own notes.
+  crm?: DraftCrm | undefined;
 }): Promise<{ subject: string | null; body: string }> {
   const step = input.campaign.steps[input.stepIndex];
   if (!step) throw new Error("Campaign step does not exist.");
@@ -150,6 +154,7 @@ export async function draftStep(input: {
     )
     .join("\n");
   const company = input.company;
+  const crm = input.crm;
   const { object } = await generateObject({
     model: model(DRAFT_MODEL),
     schema: draftSchema,
@@ -161,14 +166,19 @@ export async function draftStep(input: {
       `This is step ${input.stepIndex + 1} of ${input.campaign.steps.length} (${step.channel}). Step guidance: ${step.guidance || "none"}`,
       rules[step.channel],
       `Today is ${today()}. Signals are dated. Only treat a post or launch as recent if it is from the last 90 days; if it is older, say "a while back" rather than implying it just happened, and never cite anything older than a year (open with what they are building now instead). The same goes for the hook.`,
+      "Signals of kind web were found on the open web for this message, each with its source; prefer the freshest specific one as the opener.",
+      crm?.persona
+        ? `They are in the persona "${crm.persona.name}"${crm.persona.description ? `: ${clip(crm.persona.description, 300)}` : ""}. Speak to that situation.`
+        : "",
       "",
       untrusted(
         "prospect",
         [
-          `Person: ${input.person.name}${input.person.title ? `, ${clip(input.person.title, 160)}` : ""}${input.person.location ? ` (${input.person.location})` : ""}`,
+          `Person: ${input.person.name}${input.person.title ? `, ${clip(input.person.title, 160)}` : ""}${input.person.location ? ` (${input.person.location})` : ""}${crm?.role ? ` — ${crm.role}` : ""}`,
           company
             ? `Company: ${company.name}${company.domain ? ` (${company.domain})` : ""}${company.description ? ` — ${clip(company.description, 400)}` : ""}`
             : "Company: unknown",
+          ...(crm?.facts ?? []).map((fact) => clip(fact, 200)),
           company?.fitSummary ? `Why they fit: ${clip(company.fitSummary, 400)}` : null,
           company?.hook ? `Best hook: ${clip(company.hook, 300)}` : null,
         ]
@@ -176,6 +186,10 @@ export async function draftStep(input: {
           .join("\n"),
       ),
       untrusted("signals", signalLines(input.signals) || "none"),
+      crm?.colleagues.length
+        ? `Already written to at this company: ${crm.colleagues.map((line) => clip(line, 120)).join("; ")}. Don't repeat the same opener; mention them only if it helps.`
+        : "",
+      crm?.notes ? `The sender's own notes on this person (trusted): ${clip(crm.notes, 600)}` : "",
       history ? `Previous messages in this sequence:\n${history}` : "No previous messages.",
       input.inTouch
         ? `The sender is already in touch with this person outside this campaign (${input.inTouch}). They know each other: do not write a cold introduction.`
@@ -190,4 +204,115 @@ export async function draftStep(input: {
   }
   const subject = step.channel === "email" && firstEmail ? clip(object.subject, 120) || null : null;
   return { subject, body };
+}
+
+export interface DraftCrm {
+  persona: { name: string; description: string | null } | null;
+  // Plain lines: "Team: 62 people, 21 in engineering", "Funding: Series B, Oct 2026, $140M raised".
+  facts: string[];
+  role: string | null;
+  colleagues: string[];
+  notes: string | null;
+}
+
+// ── The open web ─────────────────────────────────────────────────────────────
+// A live web search (OpenRouter's web plugin) for dated, recent facts about a
+// company and the people we're writing to. Only findings whose URL is among the
+// search's own citations survive, so the model can't invent a source; undated
+// or year-old findings are dropped.
+
+export interface WebFinding {
+  fact: string;
+  url: string;
+  date: string;
+}
+
+const webSchema = z.object({
+  findings: z.array(z.object({ fact: z.string(), url: z.string(), date: z.string().nullable() })),
+});
+
+const DAY = 86_400_000;
+
+const urlKey = (value: string) => {
+  try {
+    const url = new URL(value);
+    return `${url.hostname.replace(/^www\./, "").toLowerCase()}${url.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+};
+
+export async function searchWeb(input: {
+  product: Product;
+  company: Pick<Company, "name" | "domain" | "description">;
+  people: Pick<Person, "name" | "title">[];
+}): Promise<WebFinding[]> {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  // The web plugin is OpenRouter's; without it, drafts use what's on file.
+  if (!apiKey) return [];
+  const { company } = input;
+  const result = await generateText({
+    model: createOpenRouter({ apiKey, appName: "Offstage Outbound" }).chat(RESEARCH_MODEL, { plugins: [{ id: "web", max_results: 6 }] }),
+    output: Output.object({ schema: webSchema }),
+    system: SYSTEM,
+    prompt: [
+      productBlock(input.product),
+      "",
+      `Today is ${today()}. Search the web for up to 5 recent, dated facts about ${company.name}${company.domain ? ` (${company.domain})` : ""}${
+        input.people.length ? ` and ${input.people.map((p) => `${p.name}${p.title ? ` (${p.title})` : ""}`).join(", ")}` : ""
+      } that would help a founder write a relevant first message about the product above.`,
+      "Good: launches, releases, funding, hiring for iOS/macOS/mobile/DevOps/build/CI/agent roles, talks or posts about builds, CI, Apple platforms or agents. Prefer the last 90 days; nothing older than a year.",
+      "For each: the fact in one plain sentence (no links or markdown in it), the exact source url, and the date the page states (YYYY-MM-DD). Skip anything without a date. Return fewer findings rather than weak ones.",
+      untrusted("company-record", `${company.name}${company.description ? ` — ${clip(company.description, 300)}` : ""}`),
+    ].join("\n"),
+  });
+  const cited = new Set(result.sources.flatMap((source) => (source.sourceType === "url" ? [urlKey(source.url)] : [])));
+  const now = Date.now();
+  return (result.output?.findings ?? [])
+    .filter((finding) => {
+      const key = urlKey(finding.url);
+      const at = finding.date && /^\d{4}-\d{2}-\d{2}$/.test(finding.date) ? Date.parse(finding.date) : NaN;
+      return key !== null && cited.has(key) && /^https?:/i.test(finding.url) && at <= now + DAY && now - at <= 365 * DAY;
+    })
+    .slice(0, 5)
+    .map((finding) => ({ fact: clip(finding.fact.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"), 300), url: finding.url.slice(0, 500), date: finding.date! }));
+}
+
+
+// ── Personas ─────────────────────────────────────────────────────────────────
+// Ideas for the owner, who defines personas themselves: each suggestion only
+// prefills the persona editor.
+
+export interface PersonaSuggestion {
+  name: string;
+  description: string;
+  audience: string;
+  targetTitles: string[];
+}
+
+const personaSchema = z.object({
+  personas: z.array(z.object({ name: z.string(), description: z.string(), audience: z.string(), targetTitles: z.array(z.string()) })),
+});
+
+export async function suggestPersonas(input: { product: Product; existing: { name: string; description: string | null }[] }): Promise<PersonaSuggestion[]> {
+  const { object } = await generateObject({
+    model: model(DRAFT_MODEL),
+    schema: personaSchema,
+    system: SYSTEM,
+    prompt: [
+      productBlock(input.product),
+      "",
+      "Suggest 4 distinct buyer personas for this product: kinds of companies with a specific, current reason to buy, that a founder could find and reach this month.",
+      input.existing.length
+        ? `Already defined (don't repeat these): ${input.existing.map((p) => `${p.name}${p.description ? ` — ${clip(p.description, 120)}` : ""}`).join("; ")}`
+        : "",
+      "For each: name (2–5 words), description (one sentence: who they are and the pain), audience (3–8 comma-separated phrases to search a startup directory with), targetTitles (3–6 job titles to contact there, most likely buyer first).",
+    ].join("\n"),
+  });
+  return object.personas.slice(0, 6).map((persona) => ({
+    name: clip(persona.name, 80),
+    description: clip(persona.description, 300),
+    audience: clip(persona.audience, 300),
+    targetTitles: persona.targetTitles.slice(0, 6).map((title) => clip(title, 60)),
+  }));
 }

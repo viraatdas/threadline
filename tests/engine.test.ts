@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { PGlite } from "@electric-sql/pglite";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
@@ -28,16 +28,26 @@ const harness = vi.hoisted(() => ({
   apolloPeople: [] as { name: string; title: string; apolloId?: string; apolloHasEmail?: boolean }[],
   apolloLookups: 0,
   companyLookups: 0,
+  // What drafts were written from, what the web search returns, and the titles people search asked Apollo for.
+  draftInputs: [] as { crm?: unknown; signals: { kind: string; title: string }[] }[],
+  webFindings: [] as { fact: string; url: string; date: string }[],
+  webSearches: 0,
+  apolloTitles: [] as (string[] | undefined)[],
 }));
 
 vi.mock("@/lib/db/client", () => ({ getDatabase: () => harness.db }));
 
 vi.mock("@/lib/ai", () => ({
   researchCompany: async () => ({ score: 88, fitSummary: "Runs macOS CI.", hook: "Your ios.yml", targetTitles: ["CTO"] }),
-  draftStep: async (input: { stepIndex: number; history: unknown[]; campaign: { steps: { channel: string }[] } }) => {
+  draftStep: async (input: { stepIndex: number; history: unknown[]; campaign: { steps: { channel: string }[] }; crm?: unknown; signals: { kind: string; title: string }[] }) => {
+    harness.draftInputs.push({ crm: input.crm, signals: input.signals });
     const channel = input.campaign.steps[input.stepIndex]!.channel;
     const firstEmail = channel === "email" && input.history.length === 0;
     return { subject: firstEmail ? "mac ci at acme" : null, body: `step ${input.stepIndex + 1} body` };
+  },
+  searchWeb: async () => {
+    harness.webSearches += 1;
+    return harness.webFindings;
   },
 }));
 
@@ -75,7 +85,10 @@ vi.mock("@/lib/sources/yc", async (importOriginal) => ({
 }));
 
 vi.mock("@/lib/sources/apollo", () => ({
-  apolloFindPeople: async () => harness.apolloPeople,
+  apolloFindPeople: async (input: { titles?: string[] }) => {
+    harness.apolloTitles.push(input.titles);
+    return harness.apolloPeople;
+  },
   apolloCompanyFacts: async (input: { domain: string }) => {
     harness.companyLookups += 1;
     if (input.domain !== "sourced.dev") return undefined;
@@ -854,5 +867,109 @@ describe("categories", () => {
     const [after] = await db.select().from(schema.companies).where(eq(schema.companies.id, company!.id));
     expect(after).toMatchObject({ teamSize: 4, metadata: { apolloUnknown: true } });
     expect(after!.enrichedAt).not.toBeNull();
+  });
+});
+
+describe("personas and campaigns", () => {
+  let n = 0;
+  async function setup() {
+    n += 1;
+    const domain = `persona${n}.dev`;
+    const [persona] = await db
+      .insert(schema.categories)
+      .values({ name: "Persona test", description: "Series A teams shipping iOS apps.", targetTitles: ["Head of Mobile"] })
+      .returning();
+    const [company] = await db
+      .insert(schema.companies)
+      .values({
+        name: `Persona Co ${n}`,
+        domain,
+        source: "manual",
+        categoryId: persona!.id,
+        teamSize: 40,
+        engineers: 12,
+        fundingStage: "Series A",
+        metadata: { targetTitles: ["CTO"] },
+      })
+      .returning();
+    const [person] = await db
+      .insert(schema.people)
+      .values({
+        companyId: company!.id,
+        name: "Pia Persona",
+        title: "Head of Mobile",
+        email: `pia@${domain}`,
+        emailStatus: "found",
+        linkedinUrl: `https://www.linkedin.com/in/pia-persona-${n}`,
+        source: "manual",
+      })
+      .returning();
+    const [campaign] = await db
+      .insert(schema.campaigns)
+      .values({
+        name: `Email then LinkedIn ${n}`,
+        angle: "x",
+        active: false,
+        steps: [
+          { channel: "email", waitDays: 0, guidance: "" },
+          { channel: "linkedin_invite", waitDays: 1, guidance: "" },
+        ],
+      })
+      .returning();
+    return { persona: persona!, company: company!, person: person!, campaign: campaign! };
+  }
+
+  it("searches for a persona's key stakeholders first, then the titles research named", async () => {
+    const { company } = await setup();
+    harness.apolloPeople = [];
+    process.env.APOLLO_API_KEY = "test-key";
+    try {
+      await engine.findPeopleForCompany(company.id, { linkedin: false });
+    } finally {
+      delete process.env.APOLLO_API_KEY;
+    }
+    expect(harness.apolloTitles.at(-1)).toEqual(["Head of Mobile", "CTO"]);
+  });
+
+  it("holds people in a campaign that isn't launched, then drafts from the CRM and the web once it is", async () => {
+    const { company, person, campaign } = await setup();
+    const staged = await engine.enroll([person.id], campaign.id);
+    expect(staged).toMatchObject({ enrolled: 1, drafted: 0 });
+    expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
+
+    harness.webFindings = [{ fact: "Shipped v2 of their iOS app.", url: "https://persona.dev/blog/v2", date: "2026-10-01" }];
+    const searches = harness.webSearches;
+    await db.update(schema.campaigns).set({ active: true }).where(eq(schema.campaigns.id, campaign.id));
+    expect(await engine.draftDue({ personIds: [person.id] })).toMatchObject({ drafted: 1 });
+    expect(harness.webSearches).toBe(searches + 1);
+
+    // The web finding is on file with its source and its own date.
+    const [web] = await db.select().from(schema.signals).where(and(eq(schema.signals.companyId, company.id), eq(schema.signals.kind, "web")));
+    expect(web).toMatchObject({ title: "Shipped v2 of their iOS app.", url: "https://persona.dev/blog/v2", strength: 3 });
+    expect(web!.observedAt.toISOString().slice(0, 10)).toBe("2026-10-01");
+
+    const input = harness.draftInputs.at(-1)!;
+    expect(input.crm).toMatchObject({
+      persona: { name: "Persona test", description: "Series A teams shipping iOS apps." },
+      facts: ["Team: 40 people, 12 in engineering", "Funding: Series A"],
+      role: "Champion",
+      colleagues: [],
+    });
+    expect(input.signals.some((signal) => signal.kind === "web")).toBe(true);
+
+    // Within two weeks the next draft reuses what the web search found.
+    const [draft] = await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id));
+    await engine.redraft(draft!.id);
+    expect(harness.webSearches).toBe(searches + 1);
+  });
+
+  it("previews every step for someone without saving anything", async () => {
+    const { person, campaign } = await setup();
+    const preview = await engine.previewSequence(campaign.id, person.id);
+    expect(preview.steps.map((step) => [step.channel, step.subject, step.body, step.skipped])).toEqual([
+      ["email", "mac ci at acme", "step 1 body", null],
+      ["linkedin_invite", null, "step 2 body", null],
+    ]);
+    expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
   });
 });

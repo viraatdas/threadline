@@ -50,7 +50,7 @@ export function Projects({ rows }: { rows: ProjectRow[] }) {
                 </h2>
                 <p className="mt-1 line-clamp-2 text-[13px] leading-6 text-ink-muted">{project.pitch.split("\n")[0]}</p>
                 <p className="mt-1 text-[12px] text-ink-faint">
-                  {project.categories} {project.categories === 1 ? "category" : "categories"} ·{" "}
+                  {project.categories} {project.categories === 1 ? "persona" : "personas"} ·{" "}
                   <Link href={`/projects/${project.id}`} className="font-medium text-accent-strong hover:underline">
                     Open →
                   </Link>
@@ -122,7 +122,7 @@ export function ProjectView({ data, campaigns }: { data: ProjectData; campaigns:
 
       <Section
         title={`Campaigns (${data.campaigns.length})`}
-        description="The sequences that reach this project's prospects. Each category enrolls into one by default."
+        description="The sequences that reach this project's prospects. Each persona enrolls into one by default."
         action={
           <Link href="/campaigns" className="text-[13px] font-medium text-accent-strong hover:underline">
             Edit campaigns →

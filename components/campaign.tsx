@@ -1,11 +1,18 @@
 "use client";
 
+import { ExternalLink } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
+import { toast } from "sonner";
 
+import { launchCampaignAction, previewSequenceAction } from "@/app/(app)/actions";
 import { PeopleTable } from "@/components/people";
-import { Section, Status } from "@/components/ui";
+import { Button, Section, Select, Status } from "@/components/ui";
 import { CHANNEL_LABELS } from "@/lib/domain";
 import type { CampaignData } from "@/lib/queries";
+
+type Preview = Awaited<ReturnType<typeof previewSequenceAction>> extends infer R ? (R extends { ok: true; data: infer D } ? D : never) : never;
 
 export function CampaignView({
   data,
@@ -28,7 +35,7 @@ export function CampaignView({
           </Link>
           <h1 className="mt-1 flex items-center gap-3 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">
             {campaign.name}
-            <Status tone={campaign.active ? "accent" : "neutral"}>{campaign.active ? "active" : "paused"}</Status>
+            <Status tone={campaign.active ? "accent" : "neutral"}>{campaign.active ? "launched" : "not launched"}</Status>
           </h1>
           <p className="mt-2 text-[13px] leading-6 text-ink-muted">{campaign.angle}</p>
           <p className="mt-1 text-[12px] text-ink-faint">
@@ -46,7 +53,7 @@ export function CampaignView({
               </>
             ) : (
               <>
-                No category uses this as its sequence yet. Set it on a category in{" "}
+                No persona uses this as its sequence yet. Set it on a persona in{" "}
                 <Link href="/projects" className="font-medium text-accent-strong hover:underline">
                   Projects
                 </Link>
@@ -79,7 +86,18 @@ export function CampaignView({
         </dl>
       </div>
 
-      <Section title={`In this campaign (${members.length})`} description="Everyone enrolled, with where they are in the sequence.">
+      <LaunchBar campaignId={campaign.id} active={campaign.active} staged={count(["active"])} />
+
+      <SequencePreview campaignId={campaign.id} people={[...members.filter((member) => member.stage === "active"), ...suggestions]} />
+
+      <Section
+        title={`In this campaign (${members.length})`}
+        description={
+          campaign.active
+            ? "Everyone enrolled, with where they are in the sequence."
+            : "Everyone enrolled. They wait here until you launch; nothing is drafted before that."
+        }
+      >
         <PeopleTable
           rows={members}
           campaigns={campaigns}
@@ -106,5 +124,106 @@ export function CampaignView({
         />
       </Section>
     </div>
+  );
+}
+
+// Not launched: enrolled people wait and nothing is drafted. Launching drafts
+// their first steps onto Today, where each still waits for a Send click.
+function LaunchBar({ campaignId, active, staged }: { campaignId: string; active: boolean; staged: number }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const toggle = (launch: boolean) =>
+    startTransition(async () => {
+      const result = await launchCampaignAction(campaignId, launch);
+      if (!result.ok) return void toast.error(result.error);
+      toast.success(launch ? `Launched. ${result.data.drafted} draft${result.data.drafted === 1 ? "" : "s"} on Today.` : "Paused. Nothing new will be drafted.");
+      router.refresh();
+    });
+  return (
+    <div className="mt-6 flex flex-col gap-3 rounded-[8px] border border-line px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-[13px] leading-6 text-ink-muted">
+        {active
+          ? "Launched: due steps are drafted onto Today as they come up. Nothing sends until you click Send there."
+          : `Not launched. ${staged ? `${staged} enrolled ${staged === 1 ? "person waits" : "people wait"} here; ` : "Enroll people below; "}nothing is drafted until you launch. Preview what they'd get first.`}
+      </p>
+      <Button size="sm" variant={active ? "ghost" : "primary"} disabled={pending} onClick={() => toggle(!active)}>
+        {pending ? "Working…" : active ? "Pause" : "Launch"}
+      </Button>
+    </div>
+  );
+}
+
+// Every step this campaign would send one person, written now from the CRM
+// and a fresh web search, assuming no reply. Nothing is saved or sent.
+function SequencePreview({ campaignId, people }: { campaignId: string; people: CampaignData["members"] }) {
+  const options = people.filter((person, index) => people.findIndex((other) => other.id === person.id) === index).slice(0, 40);
+  const [personId, setPersonId] = useState(options[0]?.id ?? "");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [pending, startTransition] = useTransition();
+  if (!options.length) return null;
+  const run = () =>
+    startTransition(async () => {
+      const result = await previewSequenceAction(campaignId, personId);
+      if (!result.ok) return void toast.error(result.error);
+      setPreview(result.data);
+    });
+  // Day each step lands on: the first at once, each later one after its wait.
+  const days = (preview?.steps ?? []).reduce<number[]>((acc, step, index) => [...acc, index === 0 ? 0 : acc[index - 1]! + step.waitDays], []);
+  return (
+    <Section
+      title="Preview"
+      description="What this campaign would send someone, every step, written now from the CRM (persona, size, funding, role) and a fresh web search. Nothing is saved or sent."
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Select aria-label="Person to preview" value={personId} onChange={(event) => setPersonId(event.target.value)} className="h-8 w-auto max-w-full text-[13px]">
+          {options.map((person) => (
+            <option key={person.id} value={person.id}>
+              {person.name}
+              {person.company ? ` · ${person.company.name}` : ""}
+            </option>
+          ))}
+        </Select>
+        <Button size="sm" disabled={pending || !personId} onClick={run}>
+          {pending ? "Writing…" : "Preview sequence"}
+        </Button>
+      </div>
+      {preview ? (
+        <div className="mt-4 grid gap-3">
+          {preview.web.length ? (
+            <div className="rounded-[8px] border border-line px-4 py-3 text-[12px] text-ink-muted">
+              <p className="font-medium text-ink">From the web</p>
+              <ul className="mt-1 grid gap-1">
+                {preview.web.map((finding) => (
+                  <li key={`${finding.url}${finding.fact}`}>
+                    {finding.date} · {finding.fact}{" "}
+                    {finding.url ? (
+                      <a href={finding.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent-strong hover:underline">
+                        source
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                      </a>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {preview.steps.map((step, index) => {
+            return (
+              <article key={index} className="rounded-[8px] border border-line px-4 py-3">
+                <p className="text-[12px] text-ink-muted">
+                  Day {days[index]} · {CHANNEL_LABELS[step.channel]}
+                  {step.subject ? ` · ${step.subject}` : ""}
+                </p>
+                {step.skipped ? (
+                  <p className="mt-1 text-[13px] text-ink-faint">Skipped: {step.skipped.toLowerCase()}.</p>
+                ) : (
+                  <p className="mt-1 whitespace-pre-line text-[13px] leading-6">{step.body}</p>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+    </Section>
   );
 }

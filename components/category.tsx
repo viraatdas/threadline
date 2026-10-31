@@ -41,6 +41,7 @@ export function CategoryView({
           </h1>
           {category.description ? <p className="mt-2 text-[14px] leading-6 text-ink-muted">{category.description}</p> : null}
           <p className="mt-1 text-[12px] text-ink-faint">
+            {category.targetTitles.length ? `Stakeholders: ${category.targetTitles.join(", ")} · ` : ""}
             {sourcingLine(category)} ·{" "}
             <button type="button" className="font-medium text-accent-strong hover:underline" onClick={() => setEditing(!editing)}>
               Edit
@@ -71,7 +72,7 @@ export function CategoryView({
         empty={
           view === "all" ? (
             <>
-              No companies in this category yet.{" "}
+              No companies under this persona yet.{" "}
               {category.audience ? "The hourly job sources from its audience within the hour, or " : ""}
               <Link href={`/find?category=${category.id}`} className="font-medium text-accent-strong hover:underline">
                 find some

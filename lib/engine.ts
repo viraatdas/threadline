@@ -2,7 +2,7 @@ import "server-only";
 
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 
-import { draftStep, researchCompany } from "@/lib/ai";
+import { draftStep, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
 import { getDatabase } from "@/lib/db/client";
 import {
   campaigns,
@@ -12,10 +12,11 @@ import {
   people,
   signals,
   type Campaign,
+  type Company,
   type Message,
   type Person,
 } from "@/lib/db/schema";
-import { describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type InTouch } from "@/lib/domain";
+import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type InTouch, type Product } from "@/lib/domain";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
 import {
@@ -33,7 +34,7 @@ import { checkOrgForMacCi } from "@/lib/sources/github";
 import type { FoundPerson } from "@/lib/sources/types";
 import { fetchWebsite } from "@/lib/sources/website";
 import { fetchYcCompany, searchYcDirectory } from "@/lib/sources/yc";
-import { rankInputFor, rankPerson } from "@/lib/rank";
+import { rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf } from "@/lib/rank";
 import { loadProducts, productForCompany } from "@/lib/seed";
 import {
   loadApiKey,
@@ -154,8 +155,14 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   }
   const apolloKey = await loadApiKey("apollo");
   if (apolloKey && company.domain) {
+    // The key stakeholders: the persona's titles first, then those research named.
+    const [persona] = company.categoryId
+      ? await database.select({ targetTitles: categories.targetTitles }).from(categories).where(eq(categories.id, company.categoryId)).limit(1)
+      : [];
+    const researched = Array.isArray(company.metadata.targetTitles) ? company.metadata.targetTitles.filter((title): title is string => typeof title === "string") : [];
+    const titles = [...new Set([...(persona?.targetTitles ?? []), ...researched])].slice(0, 12);
     try {
-      found.push(...(await apolloFindPeople({ apiKey: apolloKey, domain: company.domain, limit: 5 })));
+      found.push(...(await apolloFindPeople({ apiKey: apolloKey, domain: company.domain, limit: 6, ...(titles.length ? { titles } : {}) })));
     } catch (error) {
       notes.push(error instanceof Error ? error.message : "Apollo search failed.");
     }
@@ -491,18 +498,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
         closed += 1;
         return;
       }
-      const unreachable =
-        step.channel === "email"
-          ? !current.email || current.emailStatus === "bounced"
-            ? "No usable email address"
-            : null
-          : step.channel === "x_dm"
-            ? !current.twitterUrl
-              ? "No X profile"
-              : null
-            : !current.linkedinUrl
-              ? "No LinkedIn profile"
-              : null;
+      const unreachable = unreachableOn(current, step.channel);
       const [existing] = await database
         .select({ id: messages.id })
         .from(messages)
@@ -528,10 +524,11 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
         continue;
       }
       try {
-        const context = await draftingContext(current);
+        const product = productOf(campaign.projectId);
+        const context = await draftingContext(current, product);
         const draft = await draftStep({
           settings,
-          product: productOf(campaign.projectId),
+          product,
           campaign,
           stepIndex: current.nextStep,
           person: current,
@@ -539,6 +536,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
           signals: context.signals,
           history: context.history,
           inTouch: context.inTouch,
+          crm: context.crm,
         });
         await database
           .insert(messages)
@@ -562,11 +560,16 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
   return { drafted, closed, errors };
 }
 
-async function draftingContext(person: Person) {
+// Everything a draft is written from: the company and its dated signals
+// (refreshed from the open web at most every two weeks), the sequence so far,
+// and what the CRM knows.
+async function draftingContext(person: Person, product: Product) {
   const database = getDatabase();
   const [company] = person.companyId
     ? await database.select().from(companies).where(eq(companies.id, person.companyId)).limit(1)
     : [];
+  // A failed web search costs the draft nothing but freshness.
+  if (company) await refreshWebSignals(company, product, person).catch(() => undefined);
   const companySignals = person.companyId
     ? await database
         .select()
@@ -582,7 +585,132 @@ async function draftingContext(person: Person) {
     .orderBy(asc(messages.createdAt))
     .limit(12);
   const inTouch = readInTouch(person.metadata);
-  return { company: company ?? null, signals: companySignals, history, inTouch: inTouch ? describeInTouch(inTouch) : undefined };
+  return {
+    company: company ?? null,
+    signals: companySignals,
+    history,
+    inTouch: inTouch ? describeInTouch(inTouch) : undefined,
+    crm: await crmContext(person, company ?? null),
+  };
+}
+
+async function crmContext(person: Person, company: Company | null): Promise<DraftCrm> {
+  const database = getDatabase();
+  const [persona] = company?.categoryId
+    ? await database
+        .select({ name: categories.name, description: categories.description })
+        .from(categories)
+        .where(eq(categories.id, company.categoryId))
+        .limit(1)
+    : [];
+  const colleagues = company
+    ? await database
+        .select({ name: people.name, title: people.title, lastContactedAt: people.lastContactedAt })
+        .from(people)
+        .where(and(eq(people.companyId, company.id), ne(people.id, person.id), isNotNull(people.lastContactedAt)))
+        .limit(5)
+    : [];
+  const funding = company ? describeFunding(company) : null;
+  const stakeholder = stakeholderOf(person.title);
+  return {
+    persona: persona ?? null,
+    facts: company
+      ? [
+          company.teamSize ? `Team: ${company.teamSize} people${company.engineers ? `, ${company.engineers} in engineering` : ""}` : null,
+          funding ? `Funding: ${funding}` : null,
+          company.industry ? `Industry: ${company.industry}` : null,
+          company.location ? `Based in: ${company.location}` : null,
+          company.foundedYear ? `Founded: ${company.foundedYear}` : null,
+        ].filter((fact): fact is string => Boolean(fact))
+      : [],
+    role: stakeholder === "unknown" ? null : STAKEHOLDER_LABELS[stakeholder],
+    colleagues: colleagues.map(
+      (colleague) => `${colleague.name}${colleague.title ? ` (${colleague.title})` : ""} on ${colleague.lastContactedAt!.toISOString().slice(0, 10)}`,
+    ),
+    notes: person.notes,
+  };
+}
+
+// Dated, cited facts from the open web, stored as `web` signals so the CRM
+// shows them with their sources. At most once per company every 14 days.
+const WEB_EVERY = 14 * DAY;
+async function refreshWebSignals(company: Company, product: Product, person: Pick<Person, "name" | "title">) {
+  const last = typeof company.metadata.webCheckedAt === "string" ? Date.parse(company.metadata.webCheckedAt) : 0;
+  if (Date.now() - last < WEB_EVERY) return 0;
+  const database = getDatabase();
+  await database
+    .update(companies)
+    .set({ metadata: sql`${companies.metadata} || ${JSON.stringify({ webCheckedAt: new Date().toISOString() })}::jsonb` })
+    .where(eq(companies.id, company.id));
+  const findings = await searchWeb({ product, company, people: [person] });
+  if (!findings.length) return 0;
+  await database
+    .insert(signals)
+    .values(
+      findings.map((finding) => ({
+        companyId: company.id,
+        kind: "web",
+        title: finding.fact,
+        detail: new URL(finding.url).hostname.replace(/^www\./, ""),
+        url: finding.url,
+        strength: 3,
+        observedAt: new Date(finding.date),
+        dedupeKey: `web:${company.id}:${finding.url}`,
+      })),
+    )
+    .onConflictDoNothing({ target: signals.dedupeKey });
+  return findings.length;
+}
+
+// Why a step can't reach this person, or null when it can.
+function unreachableOn(person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl">, channel: Channel) {
+  if (channel === "email") return !person.email || person.emailStatus === "bounced" ? "No usable email address" : null;
+  if (channel === "x_dm") return person.twitterUrl ? null : "No X profile";
+  return person.linkedinUrl ? null : "No LinkedIn profile";
+}
+
+// What a campaign would send this person, step by step, assuming no reply.
+// Nothing is saved: it is for reading a campaign before launching it.
+export async function previewSequence(campaignId: string, personId: string) {
+  const database = getDatabase();
+  const [campaign] = await database.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+  const [person] = await database.select().from(people).where(eq(people.id, personId)).limit(1);
+  if (!campaign || !person) throw new Error("Campaign or person not found.");
+  const settings = await loadSettings();
+  const product = (await loadProducts())(campaign.projectId);
+  const context = await draftingContext(person, product);
+  const history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[] = [...context.history];
+  const steps: { channel: Channel; waitDays: number; subject: string | null; body: string; skipped: string | null }[] = [];
+  let at = Date.now();
+  for (const [index, step] of campaign.steps.entries()) {
+    at += (index === 0 ? 0 : step.waitDays) * DAY;
+    const skipped = unreachableOn(person, step.channel);
+    if (skipped) {
+      steps.push({ channel: step.channel, waitDays: step.waitDays, subject: null, body: "", skipped });
+      continue;
+    }
+    const draft = await draftStep({
+      settings,
+      product,
+      campaign,
+      stepIndex: index,
+      person,
+      company: context.company,
+      signals: context.signals,
+      history,
+      inTouch: context.inTouch,
+      crm: context.crm,
+    });
+    steps.push({ channel: step.channel, waitDays: step.waitDays, subject: draft.subject, body: draft.body, skipped: null });
+    // Later steps read the earlier ones as sent, so follow-ups read as follow-ups.
+    history.push({ channel: step.channel, direction: "out", subject: draft.subject, body: draft.body, sentAt: new Date(at) });
+  }
+  return {
+    person: { name: person.name, title: person.title },
+    company: context.company ? { name: context.company.name } : null,
+    web: context.signals.filter((signal) => signal.kind === "web").map((signal) => ({ fact: signal.title, url: signal.url, date: signal.observedAt.toISOString().slice(0, 10) })),
+    steps,
+  };
 }
 
 export async function redraft(messageId: string) {
@@ -596,10 +724,11 @@ export async function redraft(messageId: string) {
     .limit(1);
   if (!row || row.message.step === null) throw new Error("Draft not found.");
   if (!["draft", "failed"].includes(row.message.status)) throw new Error("Only unsent drafts can be rewritten.");
-  const context = await draftingContext(row.person);
+  const product = (await loadProducts())(row.campaign.projectId);
+  const context = await draftingContext(row.person, product);
   const draft = await draftStep({
     settings: await loadSettings(),
-    product: (await loadProducts())(row.campaign.projectId),
+    product,
     campaign: row.campaign,
     stepIndex: row.message.step,
     person: row.person,
@@ -607,6 +736,7 @@ export async function redraft(messageId: string) {
     signals: context.signals,
     history: context.history,
     inTouch: context.inTouch,
+    crm: context.crm,
   });
   await database
     .update(messages)

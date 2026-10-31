@@ -36,6 +36,13 @@
       "when": 1793442615392,
       "tag": "0004_offstage_project",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793486225566,
+      "tag": "0005_persona_titles",
+      "breakpoints": true
     }
   ]
 }

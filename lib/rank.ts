@@ -109,11 +109,15 @@ export function rankPerson(input: RankInput, lifts: Lifts = {}, opensWith?: Chan
   return { score: Math.round(Math.min(100, fit * roleWeight * reach * (lift?.lift ?? 1))), stakeholder, reasons };
 }
 
+// `personaTitles` are the key stakeholders the owner named for the company's
+// persona; they count like the titles research names.
 export function rankInputFor(
   person: Pick<Person, "title" | "email" | "emailStatus" | "linkedinUrl" | "twitterUrl" | "metadata">,
   company: Pick<Company, "name" | "score" | "hook" | "fitSummary" | "metadata"> | null,
+  personaTitles: string[] = [],
 ): RankInput {
-  const titles = company?.metadata.targetTitles;
+  const researched = company?.metadata.targetTitles;
+  const titles = [...personaTitles, ...(Array.isArray(researched) ? researched : [])];
   return {
     title: person.title,
     email: person.email,
@@ -126,7 +130,7 @@ export function rankInputFor(
           score: company.score,
           hook: company.hook,
           fitSummary: company.fitSummary,
-          targetTitles: Array.isArray(titles) ? titles.filter((title): title is string => typeof title === "string") : [],
+          targetTitles: titles.filter((title): title is string => typeof title === "string"),
         }
       : null,
     inTouch: Boolean(readInTouch(person.metadata)) && person.metadata.inTouchOverride !== true,

@@ -1,20 +1,22 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { deleteCategoryAction, saveCategoryAction } from "@/app/(app)/actions";
+import { deleteCategoryAction, saveCategoryAction, suggestPersonasAction } from "@/app/(app)/actions";
 import { Button, Empty, Field, Input, Section, Select, Status, Textarea, relativeTime } from "@/components/ui";
+import type { PersonaSuggestion } from "@/lib/ai";
 import type { CategoryData, CategoryRow } from "@/lib/queries";
 
 type Stats = CategoryRow["stats"];
 type Option = { id: string; name: string };
 
-// A project's categories, each with its counts, plus the companies not filed
-// in any category.
+// A project's personas (stored as categories), each with its counts, plus the
+// companies not filed under any persona. The owner defines personas; the AI
+// only offers ideas that prefill the editor.
 export function CategoryList({
   projectId,
   categories,
@@ -26,23 +28,60 @@ export function CategoryList({
   unassigned: Stats;
   campaigns: Option[];
 }) {
-  const [creating, setCreating] = useState(categories.length === 0);
+  const [creating, setCreating] = useState<Partial<PersonaSuggestion> | null>(categories.length === 0 ? {} : null);
+  const [ideas, setIdeas] = useState<PersonaSuggestion[] | null>(null);
+  const [thinking, startThinking] = useTransition();
+  const suggest = () =>
+    startThinking(async () => {
+      const result = await suggestPersonasAction(projectId);
+      if (!result.ok) return void toast.error(result.error);
+      setIdeas(result.data);
+    });
   return (
     <Section
-      title={`Categories (${categories.length})`}
-      description="Each category is one kind of company this project sells to. Give one an audience and the hourly job keeps it stocked with researched, sized-up companies and their people."
+      title={`Personas (${categories.length})`}
+      description="Each persona is one kind of buyer: who they are, the key stakeholders to find there, and the sequence that reaches them. Give one an audience and the hourly job keeps it stocked with researched, sized-up companies and their people."
       action={
         !creating ? (
-          <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus className="size-3.5" aria-hidden="true" />
-            New category
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost" disabled={thinking} onClick={suggest}>
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              {thinking ? "Thinking…" : "Suggest personas"}
+            </Button>
+            <Button size="sm" onClick={() => setCreating({})}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              New persona
+            </Button>
+          </div>
         ) : null
       }
     >
+      {ideas && !creating ? (
+        <div className="mb-6 rounded-[8px] border border-line p-4">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-[13px] font-medium">Ideas from your pitch. Use one as a starting point, then make it yours.</p>
+            <Button size="sm" variant="ghost" onClick={() => setIdeas(null)}>
+              Dismiss
+            </Button>
+          </div>
+          <ul className="mt-3 grid gap-3 lg:grid-cols-2">
+            {ideas.map((idea) => (
+              <li key={idea.name} className="rounded-[8px] border border-line p-3">
+                <p className="text-[14px] font-medium">{idea.name}</p>
+                <p className="mt-1 text-[13px] leading-6 text-ink-muted">{idea.description}</p>
+                <p className="mt-1 text-[12px] text-ink-faint">Stakeholders: {idea.targetTitles.join(", ")}</p>
+                <Button size="sm" className="mt-2" onClick={() => setCreating(idea)}>
+                  Use this
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       {creating ? (
         <div className="mb-6 rounded-[8px] border border-line p-4">
-          <CategoryEditor projectId={projectId} campaigns={campaigns} onDone={() => setCreating(false)} />
+          <CategoryEditor projectId={projectId} campaigns={campaigns} start={creating} onDone={() => setCreating(null)} />
         </div>
       ) : null}
 
@@ -58,7 +97,10 @@ export function CategoryList({
                   {!category.active ? <Status>paused</Status> : null}
                 </h3>
                 {category.description ? <p className="mt-1 line-clamp-2 text-[13px] leading-6 text-ink-muted">{category.description}</p> : null}
-                <p className="mt-1 text-[12px] text-ink-faint">{sourcingLine(category)}</p>
+                <p className="mt-1 text-[12px] text-ink-faint">
+                  {category.targetTitles.length ? `Stakeholders: ${category.targetTitles.join(", ")} · ` : ""}
+                  {sourcingLine(category)}
+                </p>
               </div>
               <StatGrid stats={category.stats} />
             </li>
@@ -67,7 +109,7 @@ export function CategoryList({
             <li className="flex flex-col gap-4 py-5 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <Link href="/prospects?category=none" className="text-[14px] font-medium hover:underline">
-                  No category
+                  No persona
                 </Link>
                 <p className="text-[12px] text-ink-faint">Companies from Find, X and imports that aren&apos;t filed yet. Select them there and Move.</p>
               </div>
@@ -76,7 +118,7 @@ export function CategoryList({
           ) : null}
         </ul>
       ) : creating ? null : (
-        <Empty>No categories yet. Create one to group prospects by the kind of company they are.</Empty>
+        <Empty>No personas yet. Define one, or ask for suggestions.</Empty>
       )}
     </Section>
   );
@@ -113,11 +155,14 @@ export function StatGrid({ stats }: { stats: Stats }) {
 export function CategoryEditor({
   projectId,
   category,
+  start,
   campaigns,
   onDone,
 }: {
   projectId: string | null;
   category?: CategoryData;
+  // A suggestion to start a new persona from.
+  start?: Partial<PersonaSuggestion>;
   campaigns: Option[];
   onDone: () => void;
 }) {
@@ -125,9 +170,10 @@ export function CategoryEditor({
   const [pending, startTransition] = useTransition();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [form, setForm] = useState({
-    name: category?.name ?? "",
-    description: category?.description ?? "",
-    audience: category?.audience ?? "",
+    name: category?.name ?? start?.name ?? "",
+    description: category?.description ?? start?.description ?? "",
+    audience: category?.audience ?? start?.audience ?? "",
+    targetTitles: (category?.targetTitles ?? start?.targetTitles ?? []).join(", "),
     campaignId: category?.campaign?.id ?? campaigns[0]?.id ?? "",
     active: category?.active ?? true,
   });
@@ -136,7 +182,7 @@ export function CategoryEditor({
     startTransition(async () => {
       const result = await saveCategoryAction({ ...form, projectId, ...(category ? { id: category.id } : {}) });
       if (!result.ok) return void toast.error(result.error);
-      toast.success(category ? "Saved" : "Category created");
+      toast.success(category ? "Saved" : "Persona created");
       onDone();
       if (category) router.refresh();
       else router.push(`/categories/${result.data}`);
@@ -147,7 +193,7 @@ export function CategoryEditor({
       if (!category) return;
       const result = await deleteCategoryAction(category.id);
       if (!result.ok) return void toast.error(result.error);
-      toast.success("Category deleted. Its companies are under No category.");
+      toast.success("Persona deleted. Its companies are under No persona.");
       router.push(projectId ? `/projects/${projectId}` : "/projects");
     });
 
@@ -162,8 +208,19 @@ export function CategoryEditor({
       <Field label="Name">
         <Input value={form.name} required maxLength={120} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="iOS teams on GitHub Actions" />
       </Field>
-      <Field label="Who it's for" hint="Optional. What these companies have in common and why they'd want Offstage.">
+      <Field label="Who they are" hint="What these companies have in common and the pain that makes them want the product. Research and every draft read this.">
         <Textarea rows={2} value={form.description} maxLength={1000} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+      </Field>
+      <Field
+        label="Key stakeholders"
+        hint="Job titles to find at these companies, comma-separated, most likely buyer first. People search looks for these, and ranking puts them first."
+      >
+        <Input
+          value={form.targetTitles}
+          maxLength={800}
+          onChange={(event) => setForm({ ...form, targetTitles: event.target.value })}
+          placeholder="CTO, Head of Mobile, iOS Lead, DevOps Lead"
+        />
       </Field>
       <Field
         label="Audience"
@@ -172,7 +229,7 @@ export function CategoryEditor({
         <Input value={form.audience} maxLength={500} onChange={(event) => setForm({ ...form, audience: event.target.value })} placeholder="ios, mobile app, react native" />
       </Field>
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
-        <Field label="Sequence" hint="The campaign Enroll picks by default for this category.">
+        <Field label="Sequence" hint="The campaign Enroll picks by default for this persona.">
           <Select value={form.campaignId} onChange={(event) => setForm({ ...form, campaignId: event.target.value })}>
             <option value="">None</option>
             {campaigns.map((campaign) => (
@@ -189,7 +246,7 @@ export function CategoryEditor({
       </div>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="primary" disabled={pending}>
-          {category ? "Save" : "Create category"}
+          {category ? "Save" : "Create persona"}
         </Button>
         <Button variant="ghost" disabled={pending} onClick={onDone}>
           Cancel
@@ -201,7 +258,7 @@ export function CategoryEditor({
             </Button>
           ) : (
             <Button variant="ghost" disabled={pending} onClick={() => setConfirmDelete(true)}>
-              Delete category
+              Delete persona
             </Button>
           )
         ) : null}

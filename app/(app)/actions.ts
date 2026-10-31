@@ -4,14 +4,17 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
+import { suggestPersonas } from "@/lib/ai";
 import { assertOwner } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/client";
 import { campaigns, categories, companies, people, projects } from "@/lib/db/schema";
-import { campaignStepSchema, PERSON_STAGES, productSchema, settingsSchema } from "@/lib/domain";
+import { campaignStepSchema, parseTitles, PERSON_STAGES, productSchema, settingsSchema } from "@/lib/domain";
 import {
+  draftDue,
   enrichCompany,
   enroll,
   findPeopleForCompany,
+  previewSequence,
   redraft,
   refresh,
   researchCompanyById,
@@ -356,6 +359,30 @@ export async function saveCampaignAction(input: z.input<typeof campaignInput>) {
   }, ["/campaigns", "/prospects"]);
 }
 
+// A campaign that isn't launched holds the people enrolled in it without
+// drafting anything. Launching drafts their first steps onto Today; sending
+// still waits for the owner's click there.
+export async function launchCampaignAction(campaignId: string, launch: boolean) {
+  return run(async () => {
+    const id = uuid.parse(campaignId);
+    const database = getDatabase();
+    await database.update(campaigns).set({ active: launch, updatedAt: new Date() }).where(eq(campaigns.id, id));
+    if (!launch) return { drafted: 0 };
+    const staged = await database
+      .select({ id: people.id })
+      .from(people)
+      .where(and(eq(people.campaignId, id), eq(people.stage, "active")));
+    const result = await draftDue({ personIds: staged.map((person) => person.id) });
+    return { drafted: result.drafted };
+  }, ["/", "/campaigns", "/campaigns/[id]", "/projects/[id]"]);
+}
+
+// What the campaign would send one person, every step, without saving or
+// sending anything.
+export async function previewSequenceAction(campaignId: string, personId: string) {
+  return run(() => previewSequence(uuid.parse(campaignId), uuid.parse(personId)));
+}
+
 // ── Projects ────────────────────────────────────────────────────────────────
 // A project is a product being sold: its pitch and ideal customer drive
 // research and drafts for its categories and campaigns.
@@ -380,10 +407,12 @@ export async function saveProjectAction(input: z.input<typeof projectInput>) {
 const categoryInput = z.object({
   id: uuid.optional(),
   projectId: uuid.nullable().default(null),
-  name: z.string().trim().min(1, "Give the category a name.").max(120),
+  name: z.string().trim().min(1, "Give the persona a name.").max(120),
   description: z.string().trim().max(1000).default(""),
   // YC directory phrases the hourly job sources new companies from.
   audience: z.string().trim().max(500).default(""),
+  // Comma-separated job titles: the key stakeholders to find.
+  targetTitles: z.string().max(800).default(""),
   campaignId: z.union([uuid, z.literal("")]).default(""),
   active: z.boolean().default(true),
 });
@@ -396,6 +425,7 @@ export async function saveCategoryAction(input: z.input<typeof categoryInput>) {
       name: parsed.name,
       description: parsed.description || null,
       audience: parsed.audience || null,
+      targetTitles: parseTitles(parsed.targetTitles),
       campaignId: parsed.campaignId || null,
       active: parsed.active,
     };
@@ -414,6 +444,22 @@ export async function deleteCategoryAction(categoryId: string) {
   return run(async () => {
     await getDatabase().delete(categories).where(eq(categories.id, uuid.parse(categoryId)));
   }, ["/projects", "/projects/[id]", "/prospects", "/campaigns/[id]"]);
+}
+
+// Persona ideas from the project's pitch. Nothing is saved: the owner picks
+// one, edits it, and saves it as their own.
+export async function suggestPersonasAction(projectId: string) {
+  return run(async () => {
+    const id = uuid.parse(projectId);
+    const database = getDatabase();
+    const [project] = await database.select().from(projects).where(eq(projects.id, id)).limit(1);
+    if (!project) throw new Error("Project not found.");
+    const existing = await database
+      .select({ name: categories.name, description: categories.description })
+      .from(categories)
+      .where(eq(categories.projectId, id));
+    return suggestPersonas({ product: { name: project.name, url: project.url, pitch: project.pitch, icp: project.icp }, existing });
+  });
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

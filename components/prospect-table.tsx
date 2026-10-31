@@ -178,7 +178,7 @@ export function ProspectTable({
                 size="sm"
                 variant="primary"
                 disabled={pending || !campaignId || selected.size > 25}
-                onClick={() => act(() => enrollCompaniesAction(ids, campaignId), () => "Enrolled. Drafts are on Today")}
+                onClick={() => act(() => enrollCompaniesAction(ids, campaignId), (r) => (r.data.drafted ? "Enrolled. Drafts are on Today" : "Enrolled. They wait in the campaign until it launches"))}
               >
                 Enroll their people
               </Button>
@@ -186,13 +186,13 @@ export function ProspectTable({
           ) : null}
           {categories.length ? (
             <span className="inline-flex items-center gap-1">
-              <Select aria-label="Category" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="h-8 w-auto text-[12px]">
+              <Select aria-label="Persona" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} className="h-8 w-auto text-[12px]">
                 {categories.map((category) => (
                   <option key={category.id} value={category.id}>
                     {category.name}
                   </option>
                 ))}
-                <option value="">No category</option>
+                <option value="">No persona</option>
               </Select>
               <Button size="sm" disabled={pending} onClick={() => act(() => moveToCategoryAction(ids, categoryId || null), () => "Moved")}>
                 Move

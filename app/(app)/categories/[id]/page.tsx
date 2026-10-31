@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CategoryView } from "@/components/category";
 import { loadCampaignOptions, loadCategory, loadCategoryOptions, loadProspects, sourceAvailability } from "@/lib/queries";
 
-export const metadata = { title: "Category" };
+export const metadata = { title: "Persona" };
 export const maxDuration = 300;
 
 export default async function CategoryPage({

@@ -25,7 +25,7 @@ export function Prospects({
   categories: { id: string; name: string }[];
   apollo: boolean;
 }) {
-  const scopes = [{ id: "", name: "All categories" }, ...categories, { id: "none", name: "No category" }];
+  const scopes = [{ id: "", name: "All personas" }, ...categories, { id: "none", name: "No persona" }];
   return (
     <div>
       <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
@@ -43,7 +43,7 @@ export function Prospects({
         </Link>
       </div>
 
-      <nav aria-label="Categories" className="flex flex-wrap gap-x-4 gap-y-1 pt-4 text-[13px]">
+      <nav aria-label="Personas" className="flex flex-wrap gap-x-4 gap-y-1 pt-4 text-[13px]">
         {scopes.map((scope) => (
           <Link
             key={scope.id || "all"}

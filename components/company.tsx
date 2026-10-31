@@ -86,7 +86,7 @@ export function CompanyView({
               </Link>
             ) : (
               <Link href="/prospects?category=none" className="hover:text-ink">
-                ← No category
+                ← No persona
               </Link>
             )}
           </p>
@@ -135,7 +135,7 @@ export function CompanyView({
           </Button>
           {categories.length ? (
             <Select
-              aria-label="Category"
+              aria-label="Persona"
               value={company.categoryId ?? ""}
               disabled={pending}
               onChange={(event) =>
@@ -143,7 +143,7 @@ export function CompanyView({
               }
               className="h-9 w-auto text-[13px]"
             >
-              <option value="">No category</option>
+              <option value="">No persona</option>
               {categories.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name}

@@ -152,6 +152,7 @@ export async function loadProspects(filters: { q?: string | undefined; view?: st
       enrichedAt: companies.enrichedAt,
       createdAt: companies.createdAt,
       category: { id: categories.id, name: categories.name },
+      personaTitles: categories.targetTitles,
       signalCount: sql<number>`(select count(*)::int from signals s where s.company_id = "companies"."id")`,
       topSignal: sql<string | null>`(select s.title from signals s where s.company_id = "companies"."id" order by s.strength desc, s.observed_at desc limit 1)`,
       topStrength,
@@ -208,7 +209,7 @@ export async function loadProspects(filters: { q?: string | undefined; view?: st
   }
   const { lifts } = await loadLearning();
 
-  return rows.map(({ targetTitles, hook, active, replied, meeting, closed, ...row }) => {
+  return rows.map(({ targetTitles, personaTitles, hook, active, replied, meeting, closed, ...row }) => {
     const company = { name: row.name, score: row.score, hook, fitSummary: row.fitSummary, metadata: { targetTitles } };
     const stakeholders = (byCompany.get(row.id) ?? [])
       .map((person) => ({
@@ -217,7 +218,7 @@ export async function loadProspects(filters: { q?: string | undefined; view?: st
         title: person.title,
         stage: person.stage,
         reach: reachOf(person),
-        ...rankPerson(rankInputFor(person, company), lifts),
+        ...rankPerson(rankInputFor(person, company, personaTitles ?? []), lifts),
       }))
       .sort((a, b) => ROLE_ORDER[a.stakeholder] - ROLE_ORDER[b.stakeholder] || b.score - a.score);
     return {
@@ -261,12 +262,16 @@ export async function loadCompany(id: string) {
         .orderBy(asc(messages.createdAt))
     : [];
   const { lifts } = await loadLearning();
-  const ranked = companyPeople
-    .map((person) => ({ ...person, rank: rankPerson(rankInputFor(person, company), lifts) }))
-    .sort((a, b) => ROLE_ORDER[a.rank.stakeholder] - ROLE_ORDER[b.rank.stakeholder] || b.rank.score - a.rank.score);
   const [category] = company.categoryId
-    ? await database.select({ campaignId: categories.campaignId }).from(categories).where(eq(categories.id, company.categoryId)).limit(1)
+    ? await database
+        .select({ campaignId: categories.campaignId, targetTitles: categories.targetTitles })
+        .from(categories)
+        .where(eq(categories.id, company.categoryId))
+        .limit(1)
     : [];
+  const ranked = companyPeople
+    .map((person) => ({ ...person, rank: rankPerson(rankInputFor(person, company, category?.targetTitles), lifts) }))
+    .sort((a, b) => ROLE_ORDER[a.rank.stakeholder] - ROLE_ORDER[b.rank.stakeholder] || b.rank.score - a.rank.score);
   return { company, signals: companySignals, people: ranked, messages: personMessages, categoryCampaignId: category?.campaignId ?? null };
 }
 
@@ -294,9 +299,15 @@ export async function loadPeople(filters: {
   const q = filters.q?.trim().replace(/[%_\\]/g, "");
   const held = sql`(${people.metadata}->'inTouch' is not null and coalesce(${people.metadata}->>'inTouchOverride', '') <> 'true')`;
   const rows = await database
-    .select({ person: people, company: companies, campaign: { id: campaigns.id, name: campaigns.name, steps: campaigns.steps } })
+    .select({
+      person: people,
+      company: companies,
+      personaTitles: categories.targetTitles,
+      campaign: { id: campaigns.id, name: campaigns.name, steps: campaigns.steps },
+    })
     .from(people)
     .leftJoin(companies, eq(companies.id, people.companyId))
+    .leftJoin(categories, eq(categories.id, companies.categoryId))
     .leftJoin(campaigns, eq(campaigns.id, people.campaignId))
     .where(
       and(
@@ -313,7 +324,7 @@ export async function loadPeople(filters: {
     .orderBy(desc(people.updatedAt))
     .limit(1000);
   const learning = await loadLearning();
-  const ranked = rows.map(({ person, company, campaign }) => ({
+  const ranked = rows.map(({ person, company, personaTitles, campaign }) => ({
     id: person.id,
     name: person.name,
     title: person.title,
@@ -331,7 +342,7 @@ export async function loadPeople(filters: {
     included: person.metadata.inTouchOverride === true,
     company: company ? { id: company.id, name: company.name, score: company.score, domain: company.domain } : null,
     campaign: campaign ? { id: campaign.id, name: campaign.name, steps: campaign.steps.length } : null,
-    rank: rankPerson(rankInputFor(person, company), learning.lifts, filters.opensWith),
+    rank: rankPerson(rankInputFor(person, company, personaTitles ?? []), learning.lifts, filters.opensWith),
   }));
   const time =(value: Date | null) => value?.getTime() ?? 0;
   ranked.sort(
@@ -440,13 +451,15 @@ export async function loadCampaigns() {
 
 export type CampaignRow = Awaited<ReturnType<typeof loadCampaigns>>[number];
 
+// Every campaign Enroll can pick. One that isn't launched holds who is
+// enrolled without drafting anything, so it is listed (and labelled) too.
 export async function loadCampaignOptions() {
   await ensureDefaults();
-  return getDatabase()
-    .select({ id: campaigns.id, name: campaigns.name })
+  const rows = await getDatabase()
+    .select({ id: campaigns.id, name: campaigns.name, active: campaigns.active })
     .from(campaigns)
-    .where(eq(campaigns.active, true))
-    .orderBy(asc(campaigns.createdAt));
+    .orderBy(desc(campaigns.active), asc(campaigns.createdAt));
+  return rows.map((row) => ({ id: row.id, name: row.active ? row.name : `${row.name} (not launched)` }));
 }
 
 // ── Categories ─────────────────────────────────────────────────────────────────

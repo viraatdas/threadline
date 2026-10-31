@@ -52,7 +52,7 @@ export function Find({
           <label className="flex shrink-0 items-center gap-2 text-[13px] text-ink-muted">
             Add to
             <Select value={category} onChange={(event) => setCategory(event.target.value)} className="h-8 w-auto text-[13px]">
-              <option value="">No category</option>
+              <option value="">No persona</option>
               {categories.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name}
@@ -98,7 +98,7 @@ export function Find({
             {`npm i -g @jtsang/bird@0.8.1 && bird whoami
 pnpm scout x                      # default Mac-pain searches
 pnpm scout x "xcode cloud slow"   # your own (comma-separated)
-pnpm scout x --category "Posted Mac pain on X"   # file them under a category`}
+pnpm scout x --category "Posted Mac pain on X"   # file them under a persona`}
           </pre>
         </SourceRow>
         <YcCli />

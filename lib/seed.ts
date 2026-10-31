@@ -50,7 +50,12 @@ export async function ensureDefaults(): Promise<Project> {
     if (!anyCategory) {
       const byName = new Map([...existing, ...seeded].map((campaign) => [campaign.name, campaign.id]));
       await tx.insert(categories).values(
-        DEFAULT_CATEGORIES.map(({ campaign, ...category }) => ({ ...category, projectId: project.id, campaignId: byName.get(campaign) ?? null })),
+        DEFAULT_CATEGORIES.map(({ campaign, targetTitles, ...category }) => ({
+          ...category,
+          targetTitles: [...targetTitles],
+          projectId: project.id,
+          campaignId: byName.get(campaign) ?? null,
+        })),
       );
     }
     return project;

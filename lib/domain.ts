@@ -115,21 +115,28 @@ export const DEFAULT_CATEGORIES = [
     name: "Mac CI pain",
     description: "Teams shipping iOS/macOS apps or running Mac CI: they feel slow, expensive Mac builds.",
     audience: "ios, macos, mobile app, swift, iphone, ipad, app store, react native, xcode",
+    targetTitles: ["CTO", "Head of Mobile", "iOS Lead", "Head of Engineering", "VP Engineering", "DevOps Lead", "Founder"],
     campaign: DEFAULT_CAMPAIGN.name,
   },
   {
     name: "Agents that need a Mac",
     description: "Companies building computer-use or coding agents that need a real Mac to build, test or drive apps.",
     audience: "computer use, desktop agent, browser agent, coding agent, computer-use agent",
+    targetTitles: ["CTO", "Founder", "Head of AI", "Head of Engineering", "Founding Engineer", "Infrastructure Lead"],
     campaign: AGENT_CAMPAIGN.name,
   },
   {
     name: "Posted Mac pain on X",
     description: "People who posted about slow Mac CI, Xcode Cloud or buying Mac minis for agents, found with bird. Reach them by DM.",
     audience: null,
+    targetTitles: [],
     campaign: X_CAMPAIGN.name,
   },
 ] as const;
+
+// Titles to search for at a persona's companies, as the owner types them.
+export const parseTitles = (value: string) =>
+  [...new Set(value.split(",").map((title) => title.trim().replace(/\s+/g, " ")).filter(Boolean))].slice(0, 12);
 
 // Contact the owner has had outside Threadline, stored on people.metadata.inTouch
 // by the engine's check at enroll and before each send.
