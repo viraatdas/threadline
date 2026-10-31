@@ -6,9 +6,10 @@ import { z } from "zod";
 
 import { assertOwner } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/client";
-import { campaigns, companies, people } from "@/lib/db/schema";
+import { campaigns, companies, people, projects } from "@/lib/db/schema";
 import { campaignStepSchema, PERSON_STAGES, settingsSchema } from "@/lib/domain";
 import {
+  enrichCompany,
   enroll,
   findPeopleForCompany,
   redraft,
@@ -52,6 +53,7 @@ async function run<T>(work: () => Promise<T>, paths: string[] = []): Promise<Act
 
 const uuid = z.string().uuid();
 const uuids = z.array(uuid).min(1).max(200);
+const COMPANY_PATHS = ["/prospects", "/prospects/[id]", "/projects", "/projects/[id]"];
 
 // ── Find ────────────────────────────────────────────────────────────────────
 
@@ -65,9 +67,11 @@ const findInput = z.discriminatedUnion("source", [
 
 export async function findAction(
   input: z.input<typeof findInput>,
+  projectId?: string | null,
 ): Promise<ActionResult<IngestSummary & { warnings: string[] }>> {
   return run(async () => {
     const parsed = findInput.parse(input);
+    const project = projectId ? uuid.parse(projectId) : null;
     let result: FindResult;
     switch (parsed.source) {
       case "yc":
@@ -94,9 +98,9 @@ export async function findAction(
         result = parseManualImport(parsed.text);
         break;
     }
-    const summary = await ingest(result);
+    const summary = await ingest(result, { projectId: project });
     return { ...summary, warnings: result.warnings };
-  }, ["/prospects", "/find"]);
+  }, ["/prospects", "/projects", "/projects/[id]", "/find"]);
 }
 
 // ── Companies & people ──────────────────────────────────────────────────────
@@ -121,11 +125,37 @@ export async function researchAction(companyIds: string[]) {
       );
     }
     return { done, failures };
-  }, ["/prospects", "/prospects/[id]"]);
+  }, COMPANY_PATHS);
 }
 
 export async function findPeopleAction(companyId: string) {
-  return run(() => findPeopleForCompany(uuid.parse(companyId)), ["/prospects/[id]", "/prospects"]);
+  return run(() => findPeopleForCompany(uuid.parse(companyId)), COMPANY_PATHS);
+}
+
+// YC founder pages and Apollo search for a few companies at once; LinkedIn
+// searches stay on a single company's page, one at a time.
+export async function findPeopleForCompaniesAction(companyIds: string[]) {
+  return run(async () => {
+    let added = 0;
+    const notes: string[] = [];
+    for (const id of uuids.max(5).parse(companyIds)) {
+      const result = await findPeopleForCompany(id, { linkedin: false });
+      added += result.added;
+      notes.push(...result.notes.filter((note) => note.startsWith("Apollo")));
+    }
+    return { added, notes: [...new Set(notes)] };
+  }, [...COMPANY_PATHS, "/people"]);
+}
+
+// Size and funding from Apollo: one credit per company, so it's capped per click.
+export async function enrichCompaniesAction(companyIds: string[]) {
+  return run(async () => {
+    let found = 0;
+    for (const id of uuids.max(25).parse(companyIds)) {
+      if ((await enrichCompany(id)).found) found += 1;
+    }
+    return { found, checked: companyIds.length };
+  }, COMPANY_PATHS);
 }
 
 const personInput = z.object({
@@ -209,7 +239,16 @@ export async function setCompanyStatusAction(companyIds: string[], status: "new"
       .update(companies)
       .set({ status: z.enum(["new", "target", "archived"]).parse(status), updatedAt: new Date() })
       .where(inArray(companies.id, uuids.parse(companyIds)));
-  }, ["/prospects", "/prospects/[id]"]);
+  }, COMPANY_PATHS);
+}
+
+export async function moveToProjectAction(companyIds: string[], projectId: string | null) {
+  return run(async () => {
+    await getDatabase()
+      .update(companies)
+      .set({ projectId: projectId ? uuid.parse(projectId) : null, updatedAt: new Date() })
+      .where(inArray(companies.id, uuids.parse(companyIds)));
+  }, COMPANY_PATHS);
 }
 
 // ── Sequences ───────────────────────────────────────────────────────────────
@@ -261,7 +300,7 @@ export async function enrollCompaniesAction(companyIds: string[], campaignId: st
       rows.map((r) => r.id),
       uuid.parse(campaignId),
     );
-  }, ["/", "/prospects", "/campaigns"]));
+  }, ["/", ...COMPANY_PATHS, "/campaigns", "/people"]));
 }
 
 export async function sendAction(
@@ -317,15 +356,43 @@ export async function saveCampaignAction(input: z.input<typeof campaignInput>) {
   }, ["/campaigns", "/prospects"]);
 }
 
-// The YC directory phrases the hourly job sources new companies from.
-export async function saveAudienceAction(campaignId: string, audience: string) {
+// ── Projects ────────────────────────────────────────────────────────────────
+
+const projectInput = z.object({
+  id: uuid.optional(),
+  name: z.string().trim().min(1, "Give the project a name.").max(120),
+  description: z.string().trim().max(1000).default(""),
+  // YC directory phrases the hourly job sources new companies from.
+  audience: z.string().trim().max(500).default(""),
+  campaignId: z.union([uuid, z.literal("")]).default(""),
+  active: z.boolean().default(true),
+});
+
+export async function saveProjectAction(input: z.input<typeof projectInput>) {
   return run(async () => {
-    const value = z.string().trim().max(500).parse(audience);
-    await getDatabase()
-      .update(campaigns)
-      .set({ audience: value || null, updatedAt: new Date() })
-      .where(eq(campaigns.id, uuid.parse(campaignId)));
-  }, ["/campaigns", "/campaigns/[id]"]);
+    const parsed = projectInput.parse(input);
+    const values = {
+      name: parsed.name,
+      description: parsed.description || null,
+      audience: parsed.audience || null,
+      campaignId: parsed.campaignId || null,
+      active: parsed.active,
+    };
+    const database = getDatabase();
+    if (parsed.id) {
+      await database.update(projects).set({ ...values, updatedAt: new Date() }).where(eq(projects.id, parsed.id));
+      return parsed.id;
+    }
+    const [created] = await database.insert(projects).values(values).returning({ id: projects.id });
+    return created!.id;
+  }, ["/projects", "/projects/[id]", "/prospects", "/campaigns/[id]"]);
+}
+
+// Its companies stay on file, just without a project.
+export async function deleteProjectAction(projectId: string) {
+  return run(async () => {
+    await getDatabase().delete(projects).where(eq(projects.id, uuid.parse(projectId)));
+  }, ["/projects", "/prospects", "/campaigns/[id]"]);
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────

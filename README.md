@@ -25,8 +25,10 @@ See `AGENTS.md` for how it works and `PRODUCT.md` for why.
    x.com in your browser, and check `bird whoami`; `bird` reads those cookies
    locally and nothing about X is stored on the server.
 
-2. **Prospects** — select companies → *Research with AI* → open the best ones →
-   *Find people* → *Enroll*.
+2. **Projects** — one per kind of company you sell to (add `--project "Name"`
+   to `pnpm scout`, or pick it on Find). Open a project: its prospects with
+   size, latest funding, key stakeholders and status. Select companies →
+   *Research* / *Get size & funding* / *Find people* → *Enroll their people*.
 3. **Today** — edit and send each draft. X DMs open in X prefilled (you press
    send there). *Check replies* (also runs daily at 15:00 UTC) detects email
    and LinkedIn replies/bounces and drafts follow-ups that came due; mark X

@@ -77,7 +77,8 @@ export interface IngestSummary {
   companyIds: string[];
 }
 
-export async function ingest(result: FindResult): Promise<IngestSummary> {
+// projectId files new companies (and ones not yet in a project) under it.
+export async function ingest(result: FindResult, options: { projectId?: string | null } = {}): Promise<IngestSummary> {
   const summary: IngestSummary = {
     companies: 0,
     newCompanies: 0,
@@ -87,7 +88,7 @@ export async function ingest(result: FindResult): Promise<IngestSummary> {
     companyIds: [],
   };
   for (const found of result.companies) {
-    const { company, created } = await upsertCompany(found, result.source);
+    const { company, created } = await upsertCompany(found, result.source, options.projectId ?? null);
     summary.companies += 1;
     summary.companyIds.push(company.id);
     if (created) summary.newCompanies += 1;
@@ -101,7 +102,7 @@ export async function ingest(result: FindResult): Promise<IngestSummary> {
   return summary;
 }
 
-async function upsertCompany(found: FoundCompany, source: string): Promise<{ company: Company; created: boolean }> {
+async function upsertCompany(found: FoundCompany, source: string, projectId: string | null): Promise<{ company: Company; created: boolean }> {
   const database = getDatabase();
   const identities: SQL[] = [];
   if (found.domain) identities.push(eq(companies.domain, found.domain));
@@ -125,6 +126,7 @@ async function upsertCompany(found: FoundCompany, source: string): Promise<{ com
         githubLogin: found.githubLogin ?? null,
         ycSlug: found.ycSlug ?? null,
         ycBatch: found.ycBatch ?? null,
+        projectId,
         source,
       })
       .returning();
@@ -147,6 +149,7 @@ async function upsertCompany(found: FoundCompany, source: string): Promise<{ com
       githubLogin: existing.githubLogin ?? claimed("githubLogin", found.githubLogin),
       ycSlug: existing.ycSlug ?? claimed("ycSlug", found.ycSlug),
       ycBatch: existing.ycBatch ?? found.ycBatch ?? null,
+      projectId: existing.projectId ?? projectId,
       updatedAt: new Date(),
     })
     .where(eq(companies.id, existing.id))

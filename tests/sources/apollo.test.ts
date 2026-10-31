@@ -1,4 +1,4 @@
-import { apolloFindPeople, apolloRevealEmail } from "@/lib/sources/apollo";
+import { apolloCompanyFacts, apolloFindPeople, apolloRevealEmail } from "@/lib/sources/apollo";
 
 import { fakeFetch, json } from "./fake-fetch";
 
@@ -51,5 +51,61 @@ describe("apollo", () => {
       name: "Bob Builder",
       linkedinUrl: "https://www.linkedin.com/in/bob",
     });
+  });
+
+  it("reads size and funding for a company, keeping only what's real", async () => {
+    const fetch = fakeFetch((url, init) => {
+      expect(url.toString()).toBe("https://api.apollo.io/api/v1/organizations/enrich?domain=acme.io");
+      expect(init?.method).toBe("GET");
+      return json({
+        organization: {
+          estimated_num_employees: 140,
+          // What Apollo really sends: a count per department, zero when it doesn't know.
+          departmental_head_count: { engineering: 38, sales: 0 },
+          organization_headcount_twelve_month_growth: 0.215,
+          latest_funding_stage: "Series B",
+          latest_funding_round_date: "2026-03-01T00:00:00.000+00:00",
+          total_funding: 42000000,
+          annual_revenue_printed: "12M",
+          founded_year: 2019,
+          industry: "computer software",
+          city: "Austin",
+          state: "Texas",
+          country: "United States",
+          linkedin_url: "http://www.linkedin.com/company/acme",
+          funding_events: [
+            { date: "2024-01-10T00:00:00.000+00:00", type: "Seed", amount: 4000000, investors: "Angel Fund" },
+            { date: "2026-03-01T00:00:00.000+00:00", type: "Series B", amount: 30000000, investors: "Example Ventures" },
+            { investors: "nothing else" },
+            "junk",
+          ],
+        },
+      });
+    });
+    await expect(apolloCompanyFacts({ apiKey: "k", domain: "https://www.acme.io/about", fetch })).resolves.toEqual({
+      employees: 140,
+      engineers: 38,
+      headcountGrowth12m: 21.5,
+      fundingStage: "Series B",
+      fundingDate: "2026-03-01T00:00:00.000Z",
+      totalFunding: 42000000,
+      revenue: "12M",
+      foundedYear: 2019,
+      industry: "computer software",
+      location: "Austin, Texas, United States",
+      linkedinUrl: "http://www.linkedin.com/company/acme",
+      fundingEvents: [
+        { date: "2026-03-01T00:00:00.000Z", type: "Series B", amount: 30000000, investors: "Example Ventures" },
+        { date: "2024-01-10T00:00:00.000Z", type: "Seed", amount: 4000000, investors: "Angel Fund" },
+      ],
+    });
+  });
+
+  it("returns nothing for an unknown company and tolerates odd fields", async () => {
+    await expect(apolloCompanyFacts({ apiKey: "k", domain: "acme.io", fetch: fakeFetch(() => json({ organization: null })) })).resolves.toBeUndefined();
+    const odd = fakeFetch(() => json({ organization: { estimated_num_employees: "lots", departmental_head_count: { engineering: 0 }, founded_year: 12 } }));
+    await expect(apolloCompanyFacts({ apiKey: "k", domain: "acme.io", fetch: odd })).resolves.toEqual({ fundingEvents: [] });
+    const error = await apolloCompanyFacts({ apiKey: "key-123", domain: "acme.io", fetch: fakeFetch(() => json({ error: "no credits key-123" }, 422)) }).catch((e: Error) => e);
+    expect((error as Error).message).toBe("Apollo company lookup failed (HTTP 422)");
   });
 });

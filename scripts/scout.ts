@@ -9,7 +9,8 @@
 //   pnpm scout github                     GitHub Actions macOS/Xcode workflows
 //   pnpm scout hn                         Hacker News pain-point launches
 //   pnpm scout x ["q1, q2"]               X posts about Mac CI / Mac minis via `bird`
-//   add --dry to print instead of import
+//   add --dry to print instead of import, --project "Name" to file new
+//   companies under that project
 //
 // Env (.env.local): OUTBOUND_URL (default https://threadline.viraat.dev), IMPORT_TOKEN.
 import { execFileSync } from "node:child_process";
@@ -25,8 +26,12 @@ import { parseYcCliOutput } from "@/lib/sources/yc";
 
 config({ path: [".env.local", ".env"], quiet: true });
 
-const args = process.argv.slice(2).filter((arg) => arg !== "--dry");
-const dry = process.argv.includes("--dry");
+const argv = process.argv.slice(2);
+const projectAt = argv.indexOf("--project");
+const project = projectAt >= 0 ? argv[projectAt + 1] : undefined;
+if (projectAt >= 0 && !project) throw new Error('--project needs a name, e.g. --project "iOS teams"');
+const args = argv.filter((arg, index) => arg !== "--dry" && (projectAt < 0 || (index !== projectAt && index !== projectAt + 1)));
+const dry = argv.includes("--dry");
 const [command, ...rest] = args;
 
 const INSTALL: Record<string, string> = {
@@ -79,7 +84,7 @@ async function find(): Promise<FindResult> {
       return mergeResults(results);
     }
     default:
-      throw new Error("Usage: pnpm scout <yc|yc-json|github|hn|x> [args] [--dry]");
+      throw new Error('Usage: pnpm scout <yc|yc-json|github|hn|x> [args] [--dry] [--project "Name"]');
   }
 }
 
@@ -97,14 +102,16 @@ async function main() {
   const url = (process.env.OUTBOUND_URL ?? "https://threadline.viraat.dev").replace(/\/$/, "");
   const token = process.env.IMPORT_TOKEN;
   if (!token) throw new Error("Set IMPORT_TOKEN in .env.local (the same value as the deployment's IMPORT_TOKEN).");
-  const response = await fetch(`${url}/api/import`, {
+  const response = await fetch(`${url}/api/import${project ? `?${new URLSearchParams({ project })}` : ""}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify(result),
   });
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) throw new Error(`Import failed (HTTP ${response.status}): ${String(body.error ?? "")}`);
-  console.log(`Imported: ${body.newCompanies} new companies, ${body.newPeople} new people, ${body.signals} new signals → ${url}/prospects`);
+  console.log(
+    `Imported: ${body.newCompanies} new companies, ${body.newPeople} new people, ${body.signals} new signals → ${url}${body.projectId ? `/projects/${String(body.projectId)}` : "/prospects"}`,
+  );
 }
 
 main().catch((error: unknown) => {

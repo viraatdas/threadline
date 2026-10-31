@@ -2,11 +2,11 @@
 
 import { AtSign, GitBranch, Newspaper, ClipboardList, Search, Terminal, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useState, useTransition, type ReactNode } from "react";
+import { createContext, useContext, useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { findAction, researchAction } from "@/app/(app)/actions";
-import { Button, Input, Status, Textarea } from "@/components/ui";
+import { Button, Input, Select, Status, Textarea } from "@/components/ui";
 
 type Summary = {
   companies: number;
@@ -25,15 +25,42 @@ const YC_PRESETS = [
   "developer tools, CI/CD, build infrastructure",
 ];
 
-export function Find({ availability }: { availability: { github: boolean; linkedin: boolean; apollo: boolean } }) {
+// The project new companies are filed under (empty = no project).
+const ProjectContext = createContext("");
+
+export function Find({
+  availability,
+  projects,
+  project: initialProject,
+}: {
+  availability: { github: boolean; linkedin: boolean; apollo: boolean };
+  projects: { id: string; name: string }[];
+  project: string;
+}) {
+  const [project, setProject] = useState(initialProject);
   return (
-    <div>
-      <div className="border-b border-line pb-6">
-        <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Find</h1>
-        <p className="mt-2 max-w-2xl text-[14px] leading-6 text-ink-muted">
-          Pull in companies that look like they need a Mac for CI or agents. Every source adds companies with the evidence
-          that surfaced them; nothing is contacted until you enroll someone and approve the message.
-        </p>
+    <ProjectContext value={project}>
+      <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Find</h1>
+          <p className="mt-2 max-w-2xl text-[14px] leading-6 text-ink-muted">
+            Pull in companies that look like they need a Mac for CI or agents. Every source adds companies with the evidence
+            that surfaced them; nothing is contacted until you enroll someone and approve the message.
+          </p>
+        </div>
+        {projects.length ? (
+          <label className="flex shrink-0 items-center gap-2 text-[13px] text-ink-muted">
+            Add to
+            <Select value={project} onChange={(event) => setProject(event.target.value)} className="h-8 w-auto text-[13px]">
+              <option value="">No project</option>
+              {projects.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
+                </option>
+              ))}
+            </Select>
+          </label>
+        ) : null}
       </div>
 
       <div className="divide-y divide-line">
@@ -44,7 +71,7 @@ export function Find({ availability }: { availability: { github: boolean; linked
           description="Organizations whose GitHub Actions run on macOS runners or call xcodebuild/fastlane. The strongest signal: they pay for Mac CI today."
         >
           {availability.github ? (
-            <RunButton label="Scan workflows" run={() => findAction({ source: "github", maxOrgs: 30 })} />
+            <RunButton label="Scan workflows" input={{ source: "github", maxOrgs: 30 }} />
           ) : (
             <p className="text-[13px] text-ink-muted">
               Needs a GitHub token (read-only, public repos).{" "}
@@ -70,13 +97,14 @@ export function Find({ availability }: { availability: { github: boolean; linked
           <pre className="overflow-x-auto rounded-[8px] bg-surface-subtle px-3 py-2 text-[12px] leading-5 text-ink-muted">
             {`npm i -g @jtsang/bird@0.8.1 && bird whoami
 pnpm scout x                      # default Mac-pain searches
-pnpm scout x "xcode cloud slow"   # your own (comma-separated)`}
+pnpm scout x "xcode cloud slow"   # your own (comma-separated)
+pnpm scout x --project "Posted Mac pain on X"   # file them under a project`}
           </pre>
         </SourceRow>
         <YcCli />
         <Manual />
       </div>
-    </div>
+    </ProjectContext>
   );
 }
 
@@ -105,12 +133,15 @@ function SourceRow({
   );
 }
 
+type FindInput = Parameters<typeof findAction>[0];
+
 function useFind() {
+  const project = useContext(ProjectContext);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [pending, startTransition] = useTransition();
-  const run = (work: () => ReturnType<typeof findAction>) =>
+  const run = (input: FindInput) =>
     startTransition(async () => {
-      const result = await work();
+      const result = await findAction(input, project || null);
       if (!result.ok) return void toast.error(result.error);
       setSummary(result.data);
       if (result.data.companies === 0) toast.message("Nothing new matched.");
@@ -118,11 +149,11 @@ function useFind() {
   return { summary, pending, run };
 }
 
-function RunButton({ label, run: work }: { label: string; run: () => ReturnType<typeof findAction> }) {
+function RunButton({ label, input }: { label: string; input: FindInput }) {
   const { summary, pending, run } = useFind();
   return (
     <div className="space-y-3">
-      <Button variant="primary" onClick={() => run(work)} disabled={pending}>
+      <Button variant="primary" onClick={() => run(input)} disabled={pending}>
         <Search className="size-3.5" aria-hidden="true" />
         {pending ? "Searching… (up to a minute)" : label}
       </Button>
@@ -144,7 +175,7 @@ function YcDirectory() {
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
-          run(() => findAction({ source: "yc", query, limit: 40 }));
+          run({ source: "yc", query, limit: 40 });
         }}
       >
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -184,7 +215,7 @@ function HackerNews() {
         className="flex flex-col gap-2 sm:flex-row"
         onSubmit={(event) => {
           event.preventDefault();
-          run(() => findAction({ source: "hn", query }));
+          run({ source: "hn", query });
         }}
       >
         <Input
@@ -233,7 +264,7 @@ function YcCli() {
         <Button
           variant="primary"
           disabled={pending || json.trim().length < 2}
-          onClick={() => run(() => findAction({ source: "yc_cli", json }))}
+          onClick={() => run({ source: "yc_cli", json })}
         >
           {pending ? "Importing…" : "Import"}
         </Button>
@@ -261,7 +292,7 @@ function Manual() {
           aria-label="Prospect list"
           className="font-mono text-[12px]"
         />
-        <Button variant="primary" disabled={pending || text.trim().length < 3} onClick={() => run(() => findAction({ source: "manual", text }))}>
+        <Button variant="primary" disabled={pending || text.trim().length < 3} onClick={() => run({ source: "manual", text })}>
           {pending ? "Importing…" : "Import"}
         </Button>
       </div>

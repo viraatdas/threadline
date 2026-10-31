@@ -34,7 +34,7 @@ export function People({
   q: string;
   campaigns: { id: string; name: string }[];
   apollo: boolean;
-  lastFill: { at: string; sourced: number; researched: number; peopleFound: number; emails: number } | null;
+  lastFill: { at: string; sourced: number; researched: number; enriched?: number; peopleFound: number; emails: number } | null;
 }) {
   return (
     <div>
@@ -48,6 +48,7 @@ export function People({
           {lastFill ? (
             <p className="mt-1 text-[12px] text-ink-faint">
               Hourly fill {relativeTime(lastFill.at)}: +{lastFill.sourced} companies, {lastFill.researched} researched,{" "}
+              {lastFill.enriched ? `${lastFill.enriched} sized up, ` : ""}
               {lastFill.peopleFound} people found, {lastFill.emails} emails from Apollo.
             </p>
           ) : null}
@@ -94,7 +95,7 @@ export function People({
             <>
               No one to contact yet. Research companies on{" "}
               <Link href="/prospects" className="font-medium text-accent-strong hover:underline">Prospects</Link> and find
-              their people, or give a campaign an audience and the hourly job will do it.
+              their people, or give a project an audience and the hourly job will do it.
             </>
           ) : (
             "No one here."

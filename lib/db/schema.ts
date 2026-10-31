@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -39,6 +40,32 @@ export const settings = pgTable("settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const campaigns = pgTable("campaigns", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  // The angle: who this is for and why now. Fed to every draft.
+  angle: text("angle").notNull(),
+  steps: jsonb("steps").$type<CampaignStep[]>().notNull(),
+  active: boolean("active").default(true).notNull(),
+  ...timestamps,
+});
+
+// A project groups prospects: a category of company Offstage sells to (iOS
+// teams, agent startups, people who posted the pain on X). Its audience is
+// what the hourly job sources new companies from; its campaign is the default
+// sequence for enrolling them.
+export const projects = pgTable("projects", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  description: text("description"),
+  // YC directory phrases, comma-separated. The hourly job adds matching
+  // companies to this project (it never enrolls anyone).
+  audience: text("audience"),
+  campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+  active: boolean("active").default(true).notNull(),
+  ...timestamps,
+});
+
 export const companies = pgTable(
   "companies",
   {
@@ -53,6 +80,15 @@ export const companies = pgTable(
     githubLogin: text("github_login"),
     ycSlug: text("yc_slug"),
     ycBatch: text("yc_batch"),
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+    // Firmographics from Apollo's organization lookup (enrichedAt).
+    engineers: integer("engineers"),
+    fundingStage: text("funding_stage"),
+    fundingDate: timestamp("funding_date", { withTimezone: true }),
+    totalFunding: bigint("total_funding", { mode: "number" }),
+    foundedYear: integer("founded_year"),
+    industry: text("industry"),
+    enrichedAt: timestamp("enriched_at", { withTimezone: true }),
     source: text("source").notNull(),
     status: text("status").$type<CompanyStatus>().default("new").notNull(),
     // 0–100 fit for Offstage, set by research; null until researched.
@@ -68,21 +104,9 @@ export const companies = pgTable(
     uniqueIndex("companies_github_uidx").on(table.githubLogin),
     uniqueIndex("companies_yc_uidx").on(table.ycSlug),
     index("companies_status_score_idx").on(table.status, table.score),
+    index("companies_project_idx").on(table.projectId),
   ],
 );
-
-export const campaigns = pgTable("campaigns", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  name: text("name").notNull(),
-  // The angle: who this is for and why now. Fed to every draft.
-  angle: text("angle").notNull(),
-  // Who to source for it: YC directory phrases, comma-separated. The hourly
-  // job adds matching companies to Prospects (it never enrolls anyone).
-  audience: text("audience"),
-  steps: jsonb("steps").$type<CampaignStep[]>().notNull(),
-  active: boolean("active").default(true).notNull(),
-  ...timestamps,
-});
 
 export const people = pgTable(
   "people",
@@ -184,4 +208,5 @@ export type Person = typeof people.$inferSelect;
 export type NewPerson = typeof people.$inferInsert;
 export type Signal = typeof signals.$inferSelect;
 export type Campaign = typeof campaigns.$inferSelect;
+export type Project = typeof projects.$inferSelect;
 export type Message = typeof messages.$inferSelect;

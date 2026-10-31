@@ -27,6 +27,7 @@ const harness = vi.hoisted(() => ({
   ycSearches: 0,
   apolloPeople: [] as { name: string; title: string; apolloId?: string; apolloHasEmail?: boolean }[],
   apolloLookups: 0,
+  companyLookups: 0,
 }));
 
 vi.mock("@/lib/db/client", () => ({ getDatabase: () => harness.db }));
@@ -75,6 +76,22 @@ vi.mock("@/lib/sources/yc", async (importOriginal) => ({
 
 vi.mock("@/lib/sources/apollo", () => ({
   apolloFindPeople: async () => harness.apolloPeople,
+  apolloCompanyFacts: async (input: { domain: string }) => {
+    harness.companyLookups += 1;
+    if (input.domain !== "sourced.dev") return undefined;
+    return {
+      employees: 140,
+      engineers: 38,
+      fundingStage: "Series B",
+      fundingDate: "2026-03-01T00:00:00.000Z",
+      totalFunding: 42_000_000,
+      foundedYear: 2019,
+      industry: "Mobile apps",
+      location: "Austin, Texas, United States",
+      headcountGrowth12m: 21.5,
+      fundingEvents: [{ date: "2026-03-01T00:00:00.000Z", type: "Series B", amount: 30_000_000, investors: "Example Ventures" }],
+    };
+  },
   // Like the real search: first names only, with an id a lookup can use.
   apolloRevealEmail: async (input: { name: string; apolloId?: string; domain?: string }) => {
     harness.apolloLookups += 1;
@@ -628,15 +645,15 @@ describe("health", () => {
 });
 
 describe("hourly fill", () => {
-  it("sources a campaign's audience, researches, finds people and looks up the best emails, once", async () => {
+  it("sources a project's audience into it, researches, sizes up, finds people and looks up the best emails, once", async () => {
     // Only what this test adds should need work.
-    await db.update(schema.companies).set({ researchedAt: new Date() }).where(sql`researched_at is null`);
+    await db.update(schema.companies).set({ researchedAt: new Date(), enrichedAt: new Date() }).where(sql`researched_at is null or enriched_at is null`);
     await db.update(schema.companies).set({ metadata: sql`metadata || '{"peopleSearchedAt": "2026-01-01"}'::jsonb` });
-    await db.insert(schema.campaigns).values({ name: "iOS teams", angle: "x", audience: "ios", steps: [{ channel: "email", waitDays: 0, guidance: "" }] });
+    const [project] = await db.insert(schema.projects).values({ name: "iOS teams", audience: "ios" }).returning();
     harness.ycFound = {
       source: "yc",
       warnings: [],
-      companies: [{ name: "Sourced Co", domain: "sourced.dev", description: "An iOS app", signals: [], people: [] }],
+      companies: [{ name: "Sourced Co", domain: "sourced.dev", description: "An iOS app", teamSize: 12, signals: [], people: [] }],
     };
     harness.apolloPeople = [
       { name: "Cara", title: "CTO", apolloId: "aaaaaaaaaaaaaaaaaaaaaaa1", apolloHasEmail: true },
@@ -647,7 +664,20 @@ describe("hourly fill", () => {
     process.env.APOLLO_API_KEY = "test-key";
     try {
       const first = await engine.fillPipeline(Date.now() + 60_000);
-      expect(first).toEqual({ sourced: 1, researched: 1, peopleFound: 3, emails: 1, problems: [] });
+      expect(first).toEqual({ sourced: 1, researched: 1, enriched: 1, peopleFound: 3, emails: 1, problems: [] });
+      // Filed under the project, with Apollo's headcount over YC's.
+      const [sourced] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "sourced.dev"));
+      expect(sourced).toMatchObject({
+        projectId: project!.id,
+        teamSize: 140,
+        engineers: 38,
+        fundingStage: "Series B",
+        totalFunding: 42_000_000,
+        foundedYear: 2019,
+        location: "Austin, Texas, United States",
+        metadata: { headcountGrowth12m: 21.5, fundingEvents: [expect.objectContaining({ type: "Series B" })] },
+      });
+      expect(sourced!.fundingDate?.toISOString()).toBe("2026-03-01T00:00:00.000Z");
       // Looked up by id, which also brings the last name the search hid.
       expect(await person("Cara Fullname")).toMatchObject({ email: "cara@sourced.dev", emailStatus: "found", stage: "new" });
       // Hands-on engineers aren't worth a credit up front.
@@ -661,9 +691,11 @@ describe("hourly fill", () => {
       expect(await db.select().from(schema.people).where(sql`name like 'Cara%'`)).toHaveLength(1);
 
       const again = await engine.fillPipeline(Date.now() + 60_000);
-      expect(again).toEqual({ sourced: 0, researched: 0, peopleFound: 0, emails: 0, problems: [] });
+      expect(again).toEqual({ sourced: 0, researched: 0, enriched: 0, peopleFound: 0, emails: 0, problems: [] });
       expect(harness.ycSearches).toBe(1);
       expect(harness.apolloLookups).toBe(1);
+      expect(harness.companyLookups).toBe(1);
+      expect((await loadRuntimeState()).apolloCompanyLookups).toMatchObject({ count: 1 });
       expect((await loadRuntimeState()).lastFill).toMatchObject({ sourced: 0, researched: 0 });
       // Nobody was enrolled or contacted.
       expect((await person("Cara Fullname")).campaignId).toBeNull();
@@ -712,3 +744,69 @@ describe("hourly fill", () => {
   });
 });
 
+describe("projects", () => {
+  it("shows a project's prospects with size, funding, key stakeholders and where each stands", async () => {
+    const [project] = await db.select().from(schema.projects).where(eq(schema.projects.name, "iOS teams"));
+    const rows = await queries.loadProspects({ projectId: project!.id });
+    expect(rows.map((row) => row.name)).toEqual(["Sourced Co"]);
+    const [row] = rows;
+    expect(row).toMatchObject({
+      teamSize: 140,
+      engineers: 38,
+      fundingStage: "Series B",
+      project: { id: project!.id, name: "iOS teams" },
+      pipeline: "ready",
+      contacted: 0,
+      missing: ["champion"],
+    });
+    // Deciders first, then the rest by rank; at most three.
+    expect(row!.stakeholders.map((person) => [person.name, person.stakeholder, person.reach])).toEqual([
+      ["Cara Fullname", "decider", "email"],
+      ["Zed Fullname", "decider", "email"],
+      ["Nora", "decider", "none"],
+    ]);
+    expect(await queries.loadProspects({ projectId: project!.id, view: "in_sequence" })).toEqual([]);
+    expect((await queries.loadProspects({ projectId: "none" })).some((other) => other.name === "Sourced Co")).toBe(false);
+
+    const { projects, unassigned, total } = await queries.loadProjects();
+    expect(projects.find((other) => other.id === project!.id)?.stats).toMatchObject({ companies: 1, goodFit: 1, withPeople: 1, contacted: 0 });
+    expect(unassigned.companies + 1).toBe(total);
+  });
+
+  it("files imports under a project without moving companies already filed elsewhere", async () => {
+    const [project] = await db.select().from(schema.projects).where(eq(schema.projects.name, "iOS teams"));
+    const [other] = await db.insert(schema.projects).values({ name: "Agents" }).returning();
+    const summary = await ingest(
+      {
+        source: "manual",
+        warnings: [],
+        companies: [
+          { name: "Sourced Co", domain: "sourced.dev", signals: [], people: [] },
+          { name: "Fresh Agents", domain: "fresh-agents.dev", signals: [], people: [] },
+        ],
+      },
+      { projectId: other!.id },
+    );
+    expect(summary.newCompanies).toBe(1);
+    const filed = await db.select({ name: schema.companies.name, projectId: schema.companies.projectId }).from(schema.companies).where(sql`domain in ('sourced.dev', 'fresh-agents.dev')`);
+    expect(Object.fromEntries(filed.map((row) => [row.name, row.projectId]))).toEqual({ "Sourced Co": project!.id, "Fresh Agents": other!.id });
+
+    // Deleting a project keeps its companies, unfiled.
+    await db.delete(schema.projects).where(eq(schema.projects.id, other!.id));
+    const [fresh] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "fresh-agents.dev"));
+    expect(fresh!.projectId).toBeNull();
+  });
+
+  it("stamps a company Apollo doesn't know so it isn't paid for twice", async () => {
+    const [company] = await db.insert(schema.companies).values({ name: "Unknown Co", domain: "unknown-co.dev", source: "manual", teamSize: 4 }).returning();
+    process.env.APOLLO_API_KEY = "test-key";
+    try {
+      expect(await engine.enrichCompany(company!.id)).toEqual({ found: false });
+    } finally {
+      delete process.env.APOLLO_API_KEY;
+    }
+    const [after] = await db.select().from(schema.companies).where(eq(schema.companies.id, company!.id));
+    expect(after).toMatchObject({ teamSize: 4, metadata: { apolloUnknown: true } });
+    expect(after!.enrichedAt).not.toBeNull();
+  });
+});

@@ -9,6 +9,7 @@ import {
   companies,
   messages,
   people,
+  projects,
   signals,
   type Campaign,
   type Message,
@@ -26,7 +27,7 @@ import {
   repliesFromInbox,
   workerConfig,
 } from "@/lib/linkedin";
-import { apolloFindPeople, apolloRevealEmail } from "@/lib/sources/apollo";
+import { apolloCompanyFacts, apolloFindPeople, apolloRevealEmail } from "@/lib/sources/apollo";
 import { domainAcceptsMail, guessEmail } from "@/lib/sources/email-guess";
 import { checkOrgForMacCi } from "@/lib/sources/github";
 import type { FoundPerson } from "@/lib/sources/types";
@@ -271,6 +272,50 @@ export async function revealEmail(personId: string) {
     })
     .where(eq(people.id, personId));
   return email;
+}
+
+// Size and funding from Apollo (one credit). The lookup is the fresher source
+// for headcount, so it replaces a YC team size; location and LinkedIn only
+// fill gaps. A company Apollo doesn't know is stamped so it isn't paid for twice.
+export async function enrichCompany(companyId: string) {
+  const database = getDatabase();
+  const [company] = await database.select().from(companies).where(eq(companies.id, companyId)).limit(1);
+  if (!company) throw new Error("Company not found.");
+  if (!company.domain) throw new Error(`${company.name} has no website to look up.`);
+  const apiKey = await loadApiKey("apollo");
+  if (!apiKey) throw new Error("Add an Apollo API key in Settings to look up company size and funding.");
+  const facts = await apolloCompanyFacts({ apiKey, domain: company.domain });
+  const now = new Date();
+  await database
+    .update(companies)
+    .set({
+      enrichedAt: now,
+      updatedAt: now,
+      ...(facts
+        ? {
+            teamSize: facts.employees ?? company.teamSize,
+            engineers: facts.engineers ?? null,
+            fundingStage: facts.fundingStage ?? null,
+            fundingDate: facts.fundingDate ? new Date(facts.fundingDate) : null,
+            totalFunding: facts.totalFunding ?? null,
+            foundedYear: facts.foundedYear ?? company.foundedYear,
+            industry: facts.industry ?? company.industry,
+            location: company.location ?? facts.location ?? null,
+            linkedinUrl: company.linkedinUrl ?? facts.linkedinUrl ?? null,
+          }
+        : {}),
+      metadata: sql`(${companies.metadata} - 'fundingEvents' - 'revenue' - 'headcountGrowth12m' - 'apolloUnknown') || ${JSON.stringify(
+        facts
+          ? {
+              fundingEvents: facts.fundingEvents,
+              ...(facts.revenue ? { revenue: facts.revenue } : {}),
+              ...(facts.headcountGrowth12m !== undefined ? { headcountGrowth12m: facts.headcountGrowth12m } : {}),
+            }
+          : { apolloUnknown: true },
+      )}::jsonb`,
+    })
+    .where(eq(companies.id, companyId));
+  return { found: Boolean(facts) };
 }
 
 // ── Sequences ───────────────────────────────────────────────────────────────
@@ -984,6 +1029,7 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
     ? await fillPipeline(started + 230_000).catch((error: unknown) => ({
         sourced: 0,
         researched: 0,
+        enriched: 0,
         peopleFound: 0,
         emails: 0,
         problems: [`Hourly fill: ${describeError(error)}`],
@@ -997,25 +1043,27 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
     replies: emailReplies + linkedinReplies,
     drafted: drafts.drafted,
     closed: drafts.closed,
-    filled: filled && { sourced: filled.sourced, researched: filled.researched, peopleFound: filled.peopleFound, emails: filled.emails },
+    filled: filled && { sourced: filled.sourced, researched: filled.researched, enriched: filled.enriched, peopleFound: filled.peopleFound, emails: filled.emails },
     problems: found,
   };
 }
 
 // ── Keeping the CRM full ─────────────────────────────────────────────────────
-// Between visits the hourly job sources companies for each campaign's
-// audience, researches them, finds their people (YC founder pages and Apollo
-// search; LinkedIn searches stay on the owner's click) and looks up a few
-// verified emails for the best-ranked deciders and champions. Bounded per run
-// and per day. It never enrolls or contacts anyone.
+// Between visits the hourly job sources companies into each project from its
+// audience, researches them, looks up size and funding for good fits, finds
+// their people (YC founder pages and Apollo search; LinkedIn searches stay on
+// the owner's click) and looks up a few verified emails for the best-ranked
+// deciders and champions. Bounded per run and per day. It never enrolls or
+// contacts anyone.
 const RESEARCH_PER_RUN = 8;
 const PEOPLE_PER_RUN = 3;
 const APOLLO_LOOKUPS_PER_DAY = 10;
+const APOLLO_COMPANIES_PER_DAY = 10;
 const FIT_FOR_PEOPLE = 60;
 
 export async function fillPipeline(deadline: number) {
   const database = getDatabase();
-  const done = { sourced: 0, researched: 0, peopleFound: 0, emails: 0 };
+  const done = { sourced: 0, researched: 0, enriched: 0, peopleFound: 0, emails: 0 };
   const problems: string[] = [];
   const inTime = () => Date.now() < deadline;
   const stamp = (key: string) => sql`${companies.metadata} || ${JSON.stringify({ [key]: new Date().toISOString() })}::jsonb`;
@@ -1024,17 +1072,17 @@ export async function fillPipeline(deadline: number) {
   // A little under a day, so an hourly job lands on each audience daily.
   const sourcedAt = { ...state.sourcedAt };
   const audiences = await database
-    .select({ id: campaigns.id, name: campaigns.name, audience: campaigns.audience })
-    .from(campaigns)
-    .where(and(eq(campaigns.active, true), isNotNull(campaigns.audience)));
-  for (const campaign of audiences) {
-    const query = campaign.audience?.trim();
-    const last = sourcedAt[campaign.id];
+    .select({ id: projects.id, name: projects.name, audience: projects.audience })
+    .from(projects)
+    .where(and(eq(projects.active, true), isNotNull(projects.audience)));
+  for (const project of audiences) {
+    const query = project.audience?.trim();
+    const last = sourcedAt[project.id];
     if (!inTime() || !query || (last && Date.now() - Date.parse(last) < DAY - 60 * 60 * 1000)) continue;
     const found = await searchYcDirectory({ query, limit: 40 });
-    if (!found.companies.length && found.warnings[0]) problems.push(`Sourcing for ${campaign.name}: ${found.warnings[0]}`);
-    else done.sourced += (await ingest(found)).newCompanies;
-    sourcedAt[campaign.id] = new Date().toISOString();
+    if (!found.companies.length && found.warnings[0]) problems.push(`Sourcing for ${project.name}: ${found.warnings[0]}`);
+    else done.sourced += (await ingest(found, { projectId: project.id })).newCompanies;
+    sourcedAt[project.id] = new Date().toISOString();
     await saveRuntimeState({ sourcedAt });
   }
 
@@ -1059,6 +1107,30 @@ export async function fillPipeline(deadline: number) {
       done.researched += 1;
     } catch (error) {
       problems.push(`Research: ${describeError(error)}`);
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const apolloKey = await loadApiKey("apollo");
+  let companyLookups = state.apolloCompanyLookups?.day === today ? state.apolloCompanyLookups.count : 0;
+  if (apolloKey && companyLookups < APOLLO_COMPANIES_PER_DAY && inTime()) {
+    const unenriched = await database
+      .select({ id: companies.id })
+      .from(companies)
+      .where(and(gte(companies.score, FIT_FOR_PEOPLE), ne(companies.status, "archived"), isNotNull(companies.domain), isNull(companies.enrichedAt)))
+      .orderBy(desc(companies.score))
+      .limit(APOLLO_COMPANIES_PER_DAY - companyLookups);
+    for (const { id } of unenriched) {
+      if (!inTime()) break;
+      companyLookups += 1;
+      await saveRuntimeState({ apolloCompanyLookups: { day: today, count: companyLookups } });
+      try {
+        await enrichCompany(id);
+        done.enriched += 1;
+      } catch (error) {
+        problems.push(`Apollo company lookup: ${describeError(error)}`);
+        break;
+      }
     }
   }
 
@@ -1087,9 +1159,8 @@ export async function fillPipeline(deadline: number) {
     }
   }
 
-  const today = new Date().toISOString().slice(0, 10);
   let lookups = state.apolloLookups?.day === today ? state.apolloLookups.count : 0;
-  if (lookups < APOLLO_LOOKUPS_PER_DAY && inTime() && (await loadApiKey("apollo"))) {
+  if (lookups < APOLLO_LOOKUPS_PER_DAY && inTime() && apolloKey) {
     const candidates = await database
       .select({ person: people, company: companies })
       .from(people)

@@ -118,3 +118,66 @@ export function describeInTouch(touch: InTouch) {
     .filter(Boolean)
     .join(" and ");
 }
+
+// ── Companies as CRM accounts ────────────────────────────────────────────────
+export const PROSPECT_VIEWS = [
+  { key: "all", label: "All" },
+  { key: "hot", label: "Fit 70+" },
+  { key: "unresearched", label: "Not researched" },
+  { key: "ready", label: "Not contacted" },
+  { key: "in_sequence", label: "In sequence" },
+  { key: "replied", label: "Replied" },
+  { key: "archived", label: "Archived" },
+] as const;
+export const PROSPECT_SORTS = [
+  { key: "fit", label: "Fit" },
+  { key: "size", label: "Size" },
+  { key: "funding", label: "Latest funding" },
+  { key: "added", label: "Newest" },
+] as const;
+
+// Where a company stands, from its people: the furthest any of them got.
+export const COMPANY_PIPELINE = ["meeting", "replied", "in_sequence", "no_reply", "ready", "no_people"] as const;
+export type CompanyPipeline = (typeof COMPANY_PIPELINE)[number];
+
+export const PIPELINE_LABELS: Record<CompanyPipeline, string> = {
+  meeting: "Meeting",
+  replied: "Replied",
+  in_sequence: "In sequence",
+  no_reply: "No reply",
+  ready: "Not contacted",
+  no_people: "No people yet",
+};
+
+export function companyPipeline(counts: { people: number; active: number; replied: number; meeting: number; closed: number }): CompanyPipeline {
+  if (counts.meeting) return "meeting";
+  if (counts.replied) return "replied";
+  if (counts.active) return "in_sequence";
+  if (counts.closed) return "no_reply";
+  return counts.people ? "ready" : "no_people";
+}
+
+export function formatMoney(amount: number): string {
+  const units: [number, string][] = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (const [size, unit] of units) {
+    if (amount >= size) {
+      const value = amount / size;
+      return `$${value >= 100 ? Math.round(value) : Math.round(value * 10) / 10}${unit}`;
+    }
+  }
+  return `$${Math.round(amount)}`;
+}
+
+// "Series A, Mar 2025 · $14M raised", or null when nothing is known.
+export function describeFunding(company: { fundingStage: string | null; fundingDate: Date | string | null; totalFunding: number | null }): string | null {
+  const when = company.fundingDate
+    ? new Date(company.fundingDate).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })
+    : null;
+  const round = [company.fundingStage, when].filter(Boolean).join(", ");
+  const raised = company.totalFunding ? `${formatMoney(company.totalFunding)} raised` : null;
+  return [round, raised].filter(Boolean).join(" · ") || null;
+}

@@ -53,7 +53,6 @@ export function Campaigns({ rows }: { rows: CampaignRow[] }) {
                   </h2>
                   <p className="mt-1 text-[13px] leading-6 text-ink-muted">{campaign.angle}</p>
                   <p className="mt-1 text-[12px] text-ink-faint">
-                    {campaign.audience ? `Audience: ${campaign.audience}` : "No audience yet"} ·{" "}
                     <Link href={`/campaigns/${campaign.id}`} className="font-medium text-accent-strong hover:underline">
                       People and candidates →
                     </Link>

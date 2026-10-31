@@ -1,12 +1,12 @@
 import "server-only";
 
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 import { getDatabase } from "@/lib/db/client";
-import { campaigns, companies, messages, people, signals } from "@/lib/db/schema";
-import { CHANNEL_LABELS, DEFAULT_CAMPAIGN, readInTouch, X_CAMPAIGN, type Channel } from "@/lib/domain";
+import { campaigns, companies, messages, people, projects, signals, type Person } from "@/lib/db/schema";
+import { CHANNEL_LABELS, companyPipeline, DEFAULT_CAMPAIGN, readInTouch, X_CAMPAIGN, type Channel } from "@/lib/domain";
 import { LinkedinClient, workerConfig } from "@/lib/linkedin";
-import { learnLifts, rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, type GroupStat } from "@/lib/rank";
+import { learnLifts, rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, type GroupStat, type Stakeholder } from "@/lib/rank";
 import { listConnections, loadApiKey, loadRuntimeState, loadSettings } from "@/lib/store";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -99,50 +99,143 @@ export async function loadToday() {
 
 export type TodayData = Awaited<ReturnType<typeof loadToday>>;
 
-export async function loadProspects(filters: { q?: string | undefined; view?: string | undefined }) {
+const ROLE_ORDER: Record<Stakeholder, number> = { decider: 0, champion: 1, user: 2, other: 3, unknown: 4 };
+const reachOf = (person: Pick<Person, "email" | "emailStatus" | "linkedinUrl" | "twitterUrl">) =>
+  person.email && person.emailStatus !== "bounced"
+    ? person.emailStatus === "guessed"
+      ? ("guessed" as const)
+      : ("email" as const)
+    : person.linkedinUrl
+      ? ("linkedin" as const)
+      : person.twitterUrl
+        ? ("x" as const)
+        : ("none" as const);
+
+// Companies as accounts: firmographics, where they stand, and their key
+// stakeholders (deciders first, then champions, best-ranked within each).
+export async function loadProspects(filters: { q?: string | undefined; view?: string | undefined; projectId?: string | undefined; sort?: string | undefined }) {
   const database = getDatabase();
-  const q = filters.q?.trim();
+  const q = filters.q?.trim().replace(/[%_\\]/g, "");
   const view = filters.view ?? "all";
   // Correlated subqueries spell out aliases: Drizzle renders column refs
   // inside raw sql unqualified, which would bind them to the inner table.
   const topStrength = sql<number | null>`(select max(s.strength)::int from signals s where s.company_id = "companies"."id")`;
+  const staffWhere = (stages: string) => sql.raw(`exists (select 1 from people p where p.company_id = "companies"."id"${stages})`);
+  const stageCount = (stage: string) => sql<number>`(select count(*)::int from people p where p.company_id = "companies"."id" and p.stage = ${stage})`;
+  const order = {
+    fit: [sql`${companies.score} desc nulls last`, sql`${topStrength} desc nulls last`, desc(companies.createdAt)],
+    size: [sql`${companies.teamSize} desc nulls last`, sql`${companies.score} desc nulls last`],
+    funding: [sql`${companies.fundingDate} desc nulls last`, sql`${companies.totalFunding} desc nulls last`, sql`${companies.score} desc nulls last`],
+    added: [desc(companies.createdAt)],
+  }[filters.sort ?? "fit"] ?? [sql`${companies.score} desc nulls last`, desc(companies.createdAt)];
   const rows = await database
     .select({
       id: companies.id,
       name: companies.name,
       domain: companies.domain,
-      description: companies.description,
+      location: companies.location,
+      teamSize: companies.teamSize,
+      engineers: companies.engineers,
+      fundingStage: companies.fundingStage,
+      fundingDate: companies.fundingDate,
+      totalFunding: companies.totalFunding,
+      industry: companies.industry,
       ycBatch: companies.ycBatch,
       source: companies.source,
       status: companies.status,
       score: companies.score,
       fitSummary: companies.fitSummary,
+      hook: companies.hook,
+      targetTitles: sql<unknown>`${companies.metadata}->'targetTitles'`,
       researchedAt: companies.researchedAt,
+      enrichedAt: companies.enrichedAt,
       createdAt: companies.createdAt,
+      project: { id: projects.id, name: projects.name },
       signalCount: sql<number>`(select count(*)::int from signals s where s.company_id = "companies"."id")`,
       topSignal: sql<string | null>`(select s.title from signals s where s.company_id = "companies"."id" order by s.strength desc, s.observed_at desc limit 1)`,
       topStrength,
       peopleCount: sql<number>`(select count(*)::int from people p where p.company_id = "companies"."id")`,
-      activeCount: sql<number>`(select count(*)::int from people p where p.company_id = "companies"."id" and p.stage <> 'new')`,
+      active: stageCount("active"),
+      replied: stageCount("replied"),
+      meeting: stageCount("meeting"),
+      closed: stageCount("closed"),
     })
     .from(companies)
+    .leftJoin(projects, eq(projects.id, companies.projectId))
     .where(
       and(
         view === "archived" ? eq(companies.status, "archived") : sql`${companies.status} <> 'archived'`,
         view === "unresearched" ? isNull(companies.researchedAt) : undefined,
         view === "hot" ? gte(companies.score, 70) : undefined,
+        view === "ready" ? and(staffWhere(""), sql`not ${staffWhere(" and p.stage <> 'new'")}`) : undefined,
+        view === "in_sequence" ? staffWhere(" and p.stage = 'active'") : undefined,
+        view === "replied" ? staffWhere(" and p.stage in ('replied', 'meeting')") : undefined,
+        filters.projectId === "none" ? isNull(companies.projectId) : filters.projectId ? eq(companies.projectId, filters.projectId) : undefined,
         q
           ? or(
               ilike(companies.name, `%${q}%`),
               ilike(companies.domain, `%${q}%`),
               ilike(companies.description, `%${q}%`),
+              ilike(companies.industry, `%${q}%`),
             )
           : undefined,
       ),
     )
-    .orderBy(sql`${companies.score} desc nulls last`, sql`${topStrength} desc nulls last`, desc(companies.createdAt))
+    .orderBy(...order)
     .limit(300);
-  return rows;
+
+  const staff = rows.length
+    ? await database
+        .select({
+          id: people.id,
+          companyId: people.companyId,
+          name: people.name,
+          title: people.title,
+          email: people.email,
+          emailStatus: people.emailStatus,
+          linkedinUrl: people.linkedinUrl,
+          twitterUrl: people.twitterUrl,
+          stage: people.stage,
+          metadata: people.metadata,
+        })
+        .from(people)
+        .where(inArray(people.companyId, rows.map((row) => row.id)))
+    : [];
+  const byCompany = new Map<string, typeof staff>();
+  for (const person of staff) {
+    if (person.companyId) byCompany.set(person.companyId, [...(byCompany.get(person.companyId) ?? []), person]);
+  }
+  const { lifts } = await loadLearning();
+
+  return rows.map(({ targetTitles, hook, active, replied, meeting, closed, ...row }) => {
+    const company = { name: row.name, score: row.score, hook, fitSummary: row.fitSummary, metadata: { targetTitles } };
+    const stakeholders = (byCompany.get(row.id) ?? [])
+      .map((person) => ({
+        id: person.id,
+        name: person.name,
+        title: person.title,
+        stage: person.stage,
+        reach: reachOf(person),
+        ...rankPerson(rankInputFor(person, company), lifts),
+      }))
+      .sort((a, b) => ROLE_ORDER[a.stakeholder] - ROLE_ORDER[b.stakeholder] || b.score - a.score);
+    return {
+      ...row,
+      project: row.project?.id ? row.project : null,
+      pipeline: companyPipeline({ people: row.peopleCount, active, replied, meeting, closed }),
+      contacted: active + replied + meeting + closed,
+      stakeholders: stakeholders.slice(0, 3).map((person) => ({
+        id: person.id,
+        name: person.name,
+        title: person.title,
+        stage: person.stage,
+        reach: person.reach,
+        stakeholder: person.stakeholder,
+        score: person.score,
+      })),
+      missing: (["decider", "champion"] as const).filter((role) => !stakeholders.some((person) => person.stakeholder === role)),
+    };
+  });
 }
 
 export type ProspectRow = Awaited<ReturnType<typeof loadProspects>>[number];
@@ -166,7 +259,14 @@ export async function loadCompany(id: string) {
         .where(inArray(messages.personId, companyPeople.map((p) => p.id)))
         .orderBy(asc(messages.createdAt))
     : [];
-  return { company, signals: companySignals, people: companyPeople, messages: personMessages };
+  const { lifts } = await loadLearning();
+  const ranked = companyPeople
+    .map((person) => ({ ...person, rank: rankPerson(rankInputFor(person, company), lifts) }))
+    .sort((a, b) => ROLE_ORDER[a.rank.stakeholder] - ROLE_ORDER[b.rank.stakeholder] || b.rank.score - a.rank.score);
+  const [project] = company.projectId
+    ? await database.select({ campaignId: projects.campaignId }).from(projects).where(eq(projects.id, company.projectId)).limit(1)
+    : [];
+  return { company, signals: companySignals, people: ranked, messages: personMessages, projectCampaignId: project?.campaignId ?? null };
 }
 
 export type CompanyData = NonNullable<Awaited<ReturnType<typeof loadCompany>>>;
@@ -281,12 +381,12 @@ export async function loadCampaign(id: string) {
   await ensureDefaultCampaign();
   const [campaign] = await getDatabase().select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
   if (!campaign) return null;
-  const [members, suggestions, runtime] = await Promise.all([
+  const [members, suggestions, sourcing] = await Promise.all([
     loadPeople({ view: "all", campaignId: id }),
     loadPeople({ view: "best", limit: 15 }),
-    loadRuntimeState(),
+    getDatabase().select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.campaignId, id)).orderBy(asc(projects.createdAt)),
   ]);
-  return { campaign, members: members.rows, suggestions: suggestions.rows, sourcedAt: runtime.sourcedAt?.[id] ?? null };
+  return { campaign, members: members.rows, suggestions: suggestions.rows, projects: sourcing };
 }
 
 export type CampaignData = NonNullable<Awaited<ReturnType<typeof loadCampaign>>>;
@@ -337,6 +437,78 @@ export async function loadCampaignOptions() {
     .from(campaigns)
     .where(eq(campaigns.active, true))
     .orderBy(asc(campaigns.createdAt));
+}
+
+// ── Projects ─────────────────────────────────────────────────────────────────
+
+// Per project (null = no project): companies on file and how far along they are.
+async function projectStats() {
+  const staff = (stages: string) => sql.raw(`exists (select 1 from people p where p.company_id = "companies"."id"${stages})`);
+  const rows = await getDatabase()
+    .select({
+      projectId: companies.projectId,
+      companies: sql<number>`count(*)::int`,
+      researched: sql<number>`count(${companies.researchedAt})::int`,
+      goodFit: sql<number>`(count(*) filter (where ${companies.score} >= 60))::int`,
+      withPeople: sql<number>`(count(*) filter (where ${staff("")}))::int`,
+      contacted: sql<number>`(count(*) filter (where ${staff(" and p.stage <> 'new'")}))::int`,
+      replied: sql<number>`(count(*) filter (where ${staff(" and p.stage in ('replied', 'meeting')")}))::int`,
+    })
+    .from(companies)
+    .where(ne(companies.status, "archived"))
+    .groupBy(companies.projectId);
+  const empty = { companies: 0, researched: 0, goodFit: 0, withPeople: 0, contacted: 0, replied: 0 };
+  return {
+    total: rows.reduce((sum, row) => sum + row.companies, 0),
+    of: (id: string | null) => {
+      const row = rows.find((stat) => stat.projectId === id);
+      return row
+        ? { companies: row.companies, researched: row.researched, goodFit: row.goodFit, withPeople: row.withPeople, contacted: row.contacted, replied: row.replied }
+        : empty;
+    },
+  };
+}
+
+export async function loadProjects() {
+  const rows = await getDatabase()
+    .select({ project: projects, campaign: { id: campaigns.id, name: campaigns.name } })
+    .from(projects)
+    .leftJoin(campaigns, eq(campaigns.id, projects.campaignId))
+    .orderBy(desc(projects.active), asc(projects.createdAt));
+  const [stats, runtime] = await Promise.all([projectStats(), loadRuntimeState()]);
+  return {
+    projects: rows.map(({ project, campaign }) => ({
+      ...project,
+      campaign: campaign?.id ? campaign : null,
+      sourcedAt: runtime.sourcedAt?.[project.id] ?? null,
+      stats: stats.of(project.id),
+    })),
+    unassigned: stats.of(null),
+    total: stats.total,
+  };
+}
+
+export type ProjectsData = Awaited<ReturnType<typeof loadProjects>>;
+
+export async function loadProject(id: string) {
+  const [row] = await getDatabase()
+    .select({ project: projects, campaign: { id: campaigns.id, name: campaigns.name } })
+    .from(projects)
+    .leftJoin(campaigns, eq(campaigns.id, projects.campaignId))
+    .where(eq(projects.id, id))
+    .limit(1);
+  if (!row) return null;
+  const [stats, runtime] = await Promise.all([projectStats(), loadRuntimeState()]);
+  return { ...row.project, campaign: row.campaign?.id ? row.campaign : null, sourcedAt: runtime.sourcedAt?.[id] ?? null, stats: stats.of(id) };
+}
+
+export type ProjectData = NonNullable<Awaited<ReturnType<typeof loadProject>>>;
+
+export async function loadProjectOptions() {
+  return getDatabase()
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .orderBy(desc(projects.active), asc(projects.createdAt));
 }
 
 export async function loadSettingsData() {

@@ -1,3 +1,4 @@
+import { companyPipeline, describeFunding, formatMoney } from "@/lib/domain";
 import { buildMime } from "@/lib/gmail";
 import { findResultSchema } from "@/lib/ingest";
 import { LinkedinClient, normalizeLinkedinUrl, parseLinkedinTime, peopleFromSearch, repliesFromInbox } from "@/lib/linkedin";
@@ -237,3 +238,29 @@ describe("findResultSchema", () => {
     ).toBe(false);
   });
 });
+
+describe("company CRM helpers", () => {
+  it("says where a company stands from the furthest any of its people got", () => {
+    const none = { people: 0, active: 0, replied: 0, meeting: 0, closed: 0 };
+    expect(companyPipeline(none)).toBe("no_people");
+    expect(companyPipeline({ ...none, people: 3 })).toBe("ready");
+    expect(companyPipeline({ ...none, people: 3, closed: 1 })).toBe("no_reply");
+    expect(companyPipeline({ ...none, people: 3, closed: 1, active: 1 })).toBe("in_sequence");
+    expect(companyPipeline({ ...none, people: 3, active: 1, replied: 1 })).toBe("replied");
+    expect(companyPipeline({ ...none, people: 3, replied: 1, meeting: 1 })).toBe("meeting");
+  });
+
+  it("formats money and funding briefly", () => {
+    expect([formatMoney(950), formatMoney(850_000), formatMoney(12_400_000), formatMoney(251_200_000), formatMoney(5_100_000_000)]).toEqual([
+      "$950",
+      "$850K",
+      "$12.4M",
+      "$251M",
+      "$5.1B",
+    ]);
+    expect(describeFunding({ fundingStage: "Series A", fundingDate: "2025-03-14T00:00:00.000Z", totalFunding: 14_000_000 })).toBe("Series A, Mar 2025 · $14M raised");
+    expect(describeFunding({ fundingStage: null, fundingDate: null, totalFunding: 2_000_000 })).toBe("$2M raised");
+    expect(describeFunding({ fundingStage: null, fundingDate: null, totalFunding: null })).toBeNull();
+  });
+});
+

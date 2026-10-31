@@ -1,6 +1,7 @@
 "use client";
 
 import { AtSign, ExternalLink, UserRound, Mail, Plus, Search, Sparkles } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -8,34 +9,56 @@ import { toast } from "sonner";
 import {
   addPersonAction,
   deletePersonAction,
+  enrichCompaniesAction,
   enrollAction,
   findPeopleAction,
   includeAnywayAction,
+  moveToProjectAction,
   researchAction,
   revealEmailAction,
   setCompanyStatusAction,
   updatePersonAction,
 } from "@/app/(app)/actions";
 import { Button, Empty, Field, Input, Score, Section, Select, Status, relativeTime } from "@/components/ui";
-import type { Message, Person } from "@/lib/db/schema";
-import { CHANNEL_LABELS, describeInTouch, readInTouch } from "@/lib/domain";
+import type { Message } from "@/lib/db/schema";
+import { CHANNEL_LABELS, describeFunding, describeInTouch, formatMoney, readInTouch } from "@/lib/domain";
 import type { CompanyData } from "@/lib/queries";
+import { STAKEHOLDER_LABELS, type Stakeholder } from "@/lib/rank";
+
+type RankedPerson = CompanyData["people"][number];
+
+const ROLE_GROUPS: { roles: Stakeholder[]; title: string; empty: string }[] = [
+  { roles: ["decider"], title: "Decision makers", empty: "None found yet. Founders, CTOs and engineering VPs decide on CI spend." },
+  { roles: ["champion"], title: "Champions", empty: "None found yet. A head of mobile, platform or infra can carry it to a decider." },
+  { roles: ["user"], title: "Hands-on", empty: "" },
+  { roles: ["other", "unknown"], title: "Others", empty: "" },
+];
 
 const STAGE_TONE = { new: "neutral", active: "blue", replied: "accent", meeting: "accent", closed: "neutral" } as const;
 
 export function CompanyView({
   data,
   campaigns,
+  projects,
   apollo,
 }: {
   data: CompanyData;
   campaigns: { id: string; name: string }[];
+  projects: { id: string; name: string }[];
   apollo: boolean;
 }) {
   const { company } = data;
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const metadata = company.metadata as { targetTitles?: string[] };
+  const metadata = company.metadata as {
+    targetTitles?: string[];
+    fundingEvents?: { date?: string; type?: string; amount?: number; investors?: string }[];
+    revenue?: string;
+    headcountGrowth12m?: number;
+    apolloUnknown?: boolean;
+  };
+  const funding = describeFunding(company);
+  const project = projects.find((option) => option.id === company.projectId);
 
   const act = <T,>(work: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, onDone?: (data: T) => void) =>
     startTransition(async () => {
@@ -56,7 +79,18 @@ export function CompanyView({
     <div>
       <div className="flex flex-col gap-5 border-b border-line pb-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 max-w-3xl">
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">{company.name}</h1>
+          <p className="text-[12px] text-ink-muted">
+            {project ? (
+              <Link href={`/projects/${project.id}`} className="hover:text-ink">
+                ← {project.name}
+              </Link>
+            ) : (
+              <Link href="/prospects?project=none" className="hover:text-ink">
+                ← No project
+              </Link>
+            )}
+          </p>
+          <h1 className="mt-1 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">{company.name}</h1>
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-muted">
             {links.map((link) => (
               <a key={link.href} href={link.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
@@ -65,7 +99,9 @@ export function CompanyView({
               </a>
             ))}
             {company.location ? <span>{company.location}</span> : null}
-            {company.teamSize ? <span>{company.teamSize} people</span> : null}
+            {company.teamSize ? <span>{company.teamSize.toLocaleString()} people</span> : null}
+            {company.engineers ? <span>{company.engineers.toLocaleString()} in engineering</span> : null}
+            {funding ? <span>{funding}</span> : null}
           </p>
           {company.description ? <p className="mt-3 text-[14px] leading-6 text-ink-muted">{company.description}</p> : null}
         </div>
@@ -97,6 +133,24 @@ export function CompanyView({
           >
             {company.status === "archived" ? "Restore" : "Archive"}
           </Button>
+          {projects.length ? (
+            <Select
+              aria-label="Project"
+              value={company.projectId ?? ""}
+              disabled={pending}
+              onChange={(event) =>
+                act(() => moveToProjectAction([company.id], event.target.value || null), () => toast.success("Moved"))
+              }
+              className="h-9 w-auto text-[13px]"
+            >
+              <option value="">No project</option>
+              {projects.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.name}
+                </option>
+              ))}
+            </Select>
+          ) : null}
         </div>
       </div>
 
@@ -120,6 +174,71 @@ export function CompanyView({
               ) : null}
             </div>
           </div>
+        ) : null}
+      </Section>
+
+      <Section
+        title="Company"
+        description={
+          company.enrichedAt
+            ? metadata.apolloUnknown
+              ? `Apollo had no record of ${company.domain ?? "this domain"} (${relativeTime(company.enrichedAt)}).`
+              : `Size and funding from Apollo, ${relativeTime(company.enrichedAt)}.`
+            : apollo
+              ? "Size and funding aren't looked up yet. The hourly job does it for good fits, or look it up now (one Apollo credit)."
+              : "Add an Apollo key in Settings to see size and funding."
+        }
+        action={
+          apollo && company.domain ? (
+            <Button
+              size="sm"
+              disabled={pending}
+              onClick={() =>
+                act(
+                  () => enrichCompaniesAction([company.id]),
+                  (result) => (result.found ? toast.success("Updated from Apollo") : toast.message("Apollo has no record of this company")),
+                )
+              }
+            >
+              {company.enrichedAt ? "Refresh from Apollo" : "Get size & funding"}
+            </Button>
+          ) : null
+        }
+      >
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-[13px] sm:grid-cols-4">
+          {(
+            [
+              ["People", company.teamSize?.toLocaleString()],
+              ["In engineering", company.engineers?.toLocaleString()],
+              ["Headcount, 12 mo", metadata.headcountGrowth12m !== undefined ? `${metadata.headcountGrowth12m > 0 ? "+" : ""}${metadata.headcountGrowth12m}%` : undefined],
+              ["Latest round", [company.fundingStage, company.fundingDate ? new Date(company.fundingDate).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : null].filter(Boolean).join(", ")],
+              ["Total raised", company.totalFunding ? formatMoney(company.totalFunding) : undefined],
+              ["Revenue", metadata.revenue ? `$${metadata.revenue}` : undefined],
+              ["Founded", company.foundedYear?.toString()],
+              ["Industry", company.industry ?? undefined],
+            ] as const
+          ).map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-[12px] text-ink-muted">{label}</dt>
+              <dd className="truncate">{value || <span className="text-ink-faint">—</span>}</dd>
+            </div>
+          ))}
+        </dl>
+        {metadata.fundingEvents?.length ? (
+          <ul className="mt-4 divide-y divide-line border-y border-line text-[13px]">
+            {metadata.fundingEvents.map((event, index) => (
+              <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2">
+                <span>
+                  <span className="font-medium">{event.type ?? "Round"}</span>
+                  {event.amount ? <span className="text-ink-muted"> · {formatMoney(event.amount)}</span> : null}
+                  {event.investors ? <span className="text-ink-muted"> · {event.investors}</span> : null}
+                </span>
+                <span className="text-[12px] text-ink-faint">
+                  {event.date ? new Date(event.date).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
         ) : null}
       </Section>
 
@@ -154,19 +273,40 @@ export function CompanyView({
         )}
       </Section>
 
-      <Section title={`People (${data.people.length})`} description="Enroll someone to draft their first message onto Today. Guessed emails (first@domain) are unverified — check before sending.">
+      <Section
+        title={`Key stakeholders (${data.people.length})`}
+        description="Grouped by how close each role is to the CI decision, best-ranked first. Enroll someone to draft their first message onto Today. Guessed emails (first@domain) are unverified, so check before sending."
+      >
         {data.people.length ? (
-          <ul className="divide-y divide-line border-y border-line">
-            {data.people.map((person) => (
-              <PersonRow
-                key={person.id}
-                person={person}
-                messages={data.messages.filter((message) => message.personId === person.id)}
-                campaigns={campaigns}
-                apollo={apollo}
-              />
-            ))}
-          </ul>
+          <div className="space-y-6">
+            {ROLE_GROUPS.map((group) => {
+              const members = data.people.filter((person) => group.roles.includes(person.rank.stakeholder));
+              if (!members.length && !group.empty) return null;
+              return (
+                <div key={group.title}>
+                  <h3 className="mb-1 text-[12px] font-medium text-ink-muted">
+                    {group.title} ({members.length})
+                  </h3>
+                  {members.length ? (
+                    <ul className="divide-y divide-line border-y border-line">
+                      {members.map((person) => (
+                        <PersonRow
+                          key={person.id}
+                          person={person}
+                          messages={data.messages.filter((message) => message.personId === person.id)}
+                          campaigns={campaigns}
+                          defaultCampaignId={data.projectCampaignId}
+                          apollo={apollo}
+                        />
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[12px] text-warning">{group.empty}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <Empty>No people yet. Use Find people, or add someone below.</Empty>
         )}
@@ -180,16 +320,20 @@ function PersonRow({
   person,
   messages,
   campaigns,
+  defaultCampaignId,
   apollo,
 }: {
-  person: Person;
+  person: RankedPerson;
   messages: Message[];
   campaigns: { id: string; name: string }[];
+  defaultCampaignId: string | null;
   apollo: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [campaignId, setCampaignId] = useState(campaigns[0]?.id ?? "");
+  const [campaignId, setCampaignId] = useState(
+    campaigns.some((campaign) => campaign.id === defaultCampaignId) ? defaultCampaignId! : (campaigns[0]?.id ?? ""),
+  );
   const [editing, setEditing] = useState(false);
   const [email, setEmail] = useState(person.email ?? "");
   const [linkedinUrl, setLinkedinUrl] = useState(person.linkedinUrl ?? "");
@@ -217,6 +361,9 @@ function PersonRow({
             {person.title ? <span className="font-normal text-ink-muted"> · {person.title}</span> : null}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-muted">
+            <span title={person.rank.reasons.join(" · ")} className="font-medium tabular-nums text-ink">
+              {STAKEHOLDER_LABELS[person.rank.stakeholder]} · {person.rank.score}
+            </span>
             <Status tone={STAGE_TONE[person.stage]}>
               {person.stage}
               {person.closedReason ? ` (${person.closedReason.replaceAll("_", " ")})` : ""}
