@@ -804,6 +804,21 @@ describe("categories", () => {
     expect((await queries.loadCategory(category!.id))?.project).toEqual({ id: project!.id, name: "Offstage" });
   });
 
+  it("suggests a campaign's candidates from the categories that enroll into it", async () => {
+    const [category] = await db.select().from(schema.categories).where(eq(schema.categories.name, "iOS teams"));
+    const [campaign] = await db
+      .insert(schema.campaigns)
+      .values({ name: "iOS teams sequence", angle: "x", steps: [{ channel: "email", waitDays: 0, guidance: "" }] })
+      .returning();
+    await db.update(schema.categories).set({ campaignId: campaign!.id }).where(eq(schema.categories.id, category!.id));
+    const data = await queries.loadCampaign(campaign!.id);
+    expect(data!.categories.map((other) => other.name)).toEqual(["iOS teams"]);
+    expect(data!.suggestions.length).toBeGreaterThan(0);
+    expect(data!.suggestions.every((person) => person.company?.name === "Sourced Co")).toBe(true);
+    await db.update(schema.categories).set({ campaignId: null }).where(eq(schema.categories.id, category!.id));
+    await db.delete(schema.campaigns).where(eq(schema.campaigns.id, campaign!.id));
+  });
+
   it("files imports under a category without moving companies already filed elsewhere", async () => {
     const [category] = await db.select().from(schema.categories).where(eq(schema.categories.name, "iOS teams"));
     const [other] = await db.insert(schema.categories).values({ name: "Agents" }).returning();

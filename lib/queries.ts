@@ -279,7 +279,16 @@ export type CompanyData = NonNullable<Awaited<ReturnType<typeof loadCompany>>>;
 export const PEOPLE_VIEWS = ["best", "active", "replied", "held", "closed", "all"] as const;
 export type PeopleView = (typeof PEOPLE_VIEWS)[number];
 
-export async function loadPeople(filters: { view?: string | undefined; q?: string | undefined; campaignId?: string | undefined; limit?: number }) {
+export async function loadPeople(filters: {
+  view?: string | undefined;
+  q?: string | undefined;
+  campaignId?: string | undefined;
+  // Only people at companies filed under these categories.
+  categoryIds?: string[] | undefined;
+  // Rank reach as a campaign starting on this channel would.
+  opensWith?: Channel | undefined;
+  limit?: number;
+}) {
   const database = getDatabase();
   const view: PeopleView = (PEOPLE_VIEWS as readonly string[]).includes(filters.view ?? "") ? (filters.view as PeopleView) : "best";
   const q = filters.q?.trim().replace(/[%_\\]/g, "");
@@ -297,6 +306,7 @@ export async function loadPeople(filters: { view?: string | undefined; q?: strin
         view === "held" ? and(inArray(people.stage, ["new", "active"]), held) : undefined,
         view === "closed" ? eq(people.stage, "closed") : undefined,
         filters.campaignId ? eq(people.campaignId, filters.campaignId) : undefined,
+        filters.categoryIds?.length ? inArray(companies.categoryId, filters.categoryIds) : undefined,
         q ? or(ilike(people.name, `%${q}%`), ilike(people.title, `%${q}%`), ilike(companies.name, `%${q}%`)) : undefined,
       ),
     )
@@ -321,9 +331,9 @@ export async function loadPeople(filters: { view?: string | undefined; q?: strin
     included: person.metadata.inTouchOverride === true,
     company: company ? { id: company.id, name: company.name, score: company.score, domain: company.domain } : null,
     campaign: campaign ? { id: campaign.id, name: campaign.name, steps: campaign.steps.length } : null,
-    rank: rankPerson(rankInputFor(person, company), learning.lifts),
+    rank: rankPerson(rankInputFor(person, company), learning.lifts, filters.opensWith),
   }));
-  const time = (value: Date | null) => value?.getTime() ?? 0;
+  const time =(value: Date | null) => value?.getTime() ?? 0;
   ranked.sort(
     view === "active"
       ? (a, b) => (time(a.nextStepAt) || Infinity) - (time(b.nextStepAt) || Infinity)
@@ -382,10 +392,16 @@ export async function loadCampaign(id: string) {
   await ensureDefaults();
   const [campaign] = await getDatabase().select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
   if (!campaign) return null;
-  const [members, suggestions, sourcing] = await Promise.all([
+  const sourcing = await getDatabase()
+    .select({ id: categories.id, name: categories.name })
+    .from(categories)
+    .where(eq(categories.campaignId, id))
+    .orderBy(asc(categories.createdAt));
+  // Candidates come from the categories that enroll here (everyone, when none
+  // do), ranked by how well this campaign's first step reaches them.
+  const [members, suggestions] = await Promise.all([
     loadPeople({ view: "all", campaignId: id }),
-    loadPeople({ view: "best", limit: 15 }),
-    getDatabase().select({ id: categories.id, name: categories.name }).from(categories).where(eq(categories.campaignId, id)).orderBy(asc(categories.createdAt)),
+    loadPeople({ view: "best", limit: 15, categoryIds: sourcing.map((category) => category.id), opensWith: campaign.steps[0]?.channel }),
   ]);
   return { campaign, members: members.rows, suggestions: suggestions.rows, categories: sourcing };
 }

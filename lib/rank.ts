@@ -1,5 +1,5 @@
 import type { Company, Person } from "@/lib/db/schema";
-import { readInTouch } from "@/lib/domain";
+import { readInTouch, type Channel } from "@/lib/domain";
 
 // Who to contact first. A person's score is their company's fit (from
 // research), how close their role is to the CI decision, and whether we can
@@ -54,7 +54,9 @@ export interface Rank {
   reasons: string[];
 }
 
-export function rankPerson(input: RankInput, lifts: Lifts = {}): Rank {
+// `opensWith` is the channel a campaign starts on: someone reachable there
+// counts as fully reachable for that campaign (an X poster for an X-first one).
+export function rankPerson(input: RankInput, lifts: Lifts = {}, opensWith?: Channel): Rank {
   const stakeholder = stakeholderOf(input.title);
   const role = ROLE[stakeholder];
   // Research names the titles that buy at this company; a match counts as close to a decider.
@@ -78,10 +80,14 @@ export function rankPerson(input: RankInput, lifts: Lifts = {}): Rank {
   }
 
   const usableEmail = input.email && input.emailStatus !== "bounced";
+  const opensOn =
+    opensWith === "x_dm" ? Boolean(input.twitterUrl) : opensWith === "linkedin_invite" || opensWith === "linkedin_message" ? Boolean(input.linkedinUrl) : false;
   // An X DM is opened prefilled and sent by hand; it reaches people who posted the pain themselves.
-  const reach = usableEmail ? (input.emailStatus === "guessed" ? 0.8 : 1) : input.linkedinUrl ? 0.75 : input.twitterUrl ? 0.6 : 0.3;
+  const reach = opensOn ? 1 : usableEmail ? (input.emailStatus === "guessed" ? 0.8 : 1) : input.linkedinUrl ? 0.75 : input.twitterUrl ? 0.6 : 0.3;
   reasons.push(
-    usableEmail
+    opensOn
+      ? `on ${opensWith === "x_dm" ? "X" : "LinkedIn"}, where this campaign starts`
+      : usableEmail
       ? input.emailStatus === "guessed"
         ? "email guessed, unverified"
         : "email found"

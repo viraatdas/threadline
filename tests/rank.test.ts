@@ -50,6 +50,13 @@ describe("rankPerson", () => {
     expect(unresearched).toMatchObject({ score: 35, reasons: [expect.any(String), "Acme isn't researched yet", "email found"] });
   });
 
+  it("counts someone fully reachable on the channel a campaign starts with", () => {
+    const poster = { ...base, title: "CTO", twitterUrl: "https://x.com/cto" };
+    expect(rankPerson(poster, {}, "x_dm")).toMatchObject({ score: 80, reasons: [expect.any(String), expect.any(String), "on X, where this campaign starts"] });
+    expect(rankPerson(poster, {}, "email").score).toBe(48);
+    expect(rankPerson({ ...base, title: "CTO", linkedinUrl: "https://www.linkedin.com/in/x" }, {}, "linkedin_invite").score).toBe(80);
+  });
+
   it("applies what replies have taught, and says so", () => {
     const lifts = learnLifts([
       { key: "decider", contacted: 20, replied: 6 },

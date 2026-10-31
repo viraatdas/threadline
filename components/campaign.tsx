@@ -91,7 +91,7 @@ export function CampaignView({
 
       <Section
         title="Best next candidates"
-        description="The highest-ranked people not in any sequence and not already in touch with you. Enrolling drafts the first step on Today; nothing sends until you approve it."
+        description={`The highest-ranked people ${data.categories.length ? `in ${data.categories.map((category) => category.name).join(", ")} ` : ""}not in any sequence and not already in touch with you. Enrolling drafts the first step on Today; nothing sends until you approve it.`}
       >
         <PeopleTable
           rows={suggestions}
