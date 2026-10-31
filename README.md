@@ -15,7 +15,7 @@ See `AGENTS.md` for how it works and `PRODUCT.md` for why.
    pnpm scout yc "ios app, mac ci"   # Bookface search via your `yc` CLI login
    pnpm scout github                 # uses `gh auth token`
    pnpm scout hn --dry               # print without importing
-   pnpm scout x                      # X posts about Mac pain via `bird`
+   pnpm scout x                      # X posts about Mac pain via `bird` (last 90 days)
    ```
 
    The CLI posts to `$OUTBOUND_URL/api/import` with `IMPORT_TOKEN` (both in

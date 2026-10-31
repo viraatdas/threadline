@@ -188,6 +188,10 @@ in Settings), `AI_RESEARCH_MODEL`, `AI_DRAFT_MODEL`, `BROWSER_WORKER_URL` + `BRO
   `pnpm scout x`. The X DM link needs the numeric id (`people.metadata.xUserId`,
   from `authorId`); without it Today opens the profile and copies the text.
   X replies aren't detected; the owner sets the stage on the prospect.
+  `scout x` adds `since:` (last 90 days, `X_SINCE_DAYS`) to every query.
+- Signals reach research and drafting with their date (`observedAt`, a post's
+  own date). Research can't score 60+ on posts over a year old, hooks must be
+  current, and drafts call anything over 90 days old "a while back".
 - Vercel Hobby crons run at most daily; the Fly machine `threadline-hourly-sync`
   (app `threadline-codex-worker`) GETs `/api/cron` hourly; Today's "Check
   replies" is the manual trigger.

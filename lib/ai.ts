@@ -39,12 +39,18 @@ function productBlock(product: Product) {
   return [`Product: ${product.name} (${product.url})`, `Pitch:\n${product.pitch}`, `Ideal customer:\n${product.icp}`].join("\n");
 }
 
-function signalLines(signals: Pick<Signal, "kind" | "title" | "detail" | "strength">[]) {
+type SignalLine = Pick<Signal, "kind" | "title" | "detail" | "strength" | "observedAt">;
+
+// Each signal carries the day it happened (a post's date, not when we found
+// it), so research and drafts can tell a post from last week from one in 2022.
+function signalLines(signals: SignalLine[]) {
   return signals
     .slice(0, 8)
-    .map((s) => `- [${s.kind}, strength ${s.strength}] ${clip(s.title, 200)}${s.detail ? ` — ${clip(s.detail, 200)}` : ""}`)
+    .map((s) => `- [${s.kind}, ${s.observedAt.toISOString().slice(0, 10)}, strength ${s.strength}] ${clip(s.title, 200)}${s.detail ? ` — ${clip(s.detail, 200)}` : ""}`)
     .join("\n");
 }
+
+const today = () => new Date().toISOString().slice(0, 10);
 
 // Length caps are applied after generation: a model overshooting by a few
 // characters should produce a clipped answer, not a failed research run.
@@ -59,7 +65,7 @@ export type Research = z.infer<typeof researchSchema>;
 export async function researchCompany(input: {
   product: Product;
   company: Pick<Company, "name" | "domain" | "description" | "ycBatch" | "teamSize" | "location">;
-  signals: Pick<Signal, "kind" | "title" | "detail" | "strength">[];
+  signals: SignalLine[];
   website: WebsiteSnapshot | null;
 }): Promise<Research> {
   const { company, website } = input;
@@ -90,8 +96,9 @@ export async function researchCompany(input: {
       "",
       "Score how likely this company is to buy the product in the next 90 days, 0–100.",
       "90+: concrete evidence they run macOS/iOS builds or Mac-dependent agents today (e.g. a macOS CI workflow). 60–89: they clearly ship Apple-platform software or build agents that need a desktop. 30–59: plausible but unconfirmed. Below 30: no real reason.",
+      `Today is ${today()}. Signals are dated. A post from the last 90 days is current evidence; one older than a year says little about today and cannot by itself justify 60+.`,
       "fitSummary: one or two plain sentences on why (or why not), citing the evidence.",
-      "hook: one specific, verifiable observation to open a cold message with (their workflow, app, launch, product detail). Empty string if nothing specific.",
+      "hook: one specific, verifiable observation to open a cold message with (their workflow, app, launch, product detail). It must be current: a standing fact about their product, or something from the last 90 days, never an older post. Empty string if nothing specific.",
       "targetTitles: the job titles to contact there, most likely buyer first.",
       "",
       untrusted("company-record", facts),
@@ -119,7 +126,7 @@ export async function draftStep(input: {
   stepIndex: number;
   person: Pick<Person, "name" | "title" | "location">;
   company: Pick<Company, "name" | "domain" | "description" | "fitSummary" | "hook"> | null;
-  signals: Pick<Signal, "kind" | "title" | "detail" | "strength">[];
+  signals: SignalLine[];
   history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[];
   // How the owner already knows them (describeInTouch), when they do.
   inTouch?: string | undefined;
@@ -133,7 +140,7 @@ export async function draftStep(input: {
       : "A follow-up email in the same thread. Leave subject empty. Body: under 50 words, adds one new concrete detail, no 'just bumping this', no signature.",
     linkedin_invite: `A LinkedIn connection note. Leave subject empty. Body: at most ${input.settings.inviteNoteLimit} characters including spaces. Friendly, specific, no hard pitch, no links.`,
     linkedin_message: "A LinkedIn message to someone now connected. Leave subject empty. Body: under 60 words, conversational, one question, at most one link.",
-    x_dm: "An X (Twitter) DM to someone whose post we saw (it is in the signals). Leave subject empty. Body: under 45 words, lower-key than email, refer to what they posted in a few words without quoting it back at length, one question, at most one link.",
+    x_dm: "An X (Twitter) DM to someone whose post we saw (it is in the signals). Leave subject empty. Body: under 45 words, lower-key than email, refer to what they posted in a few words without quoting it back at length, one question, at most one link, no sign-off.",
   };
   const history = input.history
     .filter((m) => m.direction === "in" || m.sentAt)
@@ -153,6 +160,7 @@ export async function draftStep(input: {
       `Campaign "${input.campaign.name}" angle:\n${input.campaign.angle}`,
       `This is step ${input.stepIndex + 1} of ${input.campaign.steps.length} (${step.channel}). Step guidance: ${step.guidance || "none"}`,
       rules[step.channel],
+      `Today is ${today()}. Signals are dated. Only treat a post or launch as recent if it is from the last 90 days; if it is older, say "a while back" rather than implying it just happened, and never cite anything older than a year (open with what they are building now instead). The same goes for the hook.`,
       "",
       untrusted(
         "prospect",

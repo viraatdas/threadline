@@ -77,9 +77,14 @@ async function find(): Promise<FindResult> {
     case "x": {
       const queries = rest.length ? rest.join(" ").split(",").map((q) => q.trim()).filter(Boolean) : DEFAULT_X_QUERIES;
       const count = process.env.X_PER_QUERY ?? "40";
+      // Recent posts only: a DM about a post from years ago reads as careless.
+      const since = new Date(Date.now() - Number(process.env.X_SINCE_DAYS ?? 90) * 86_400_000).toISOString().slice(0, 10);
       // One query at a time: bird shares one logged-in session.
       const results = queries.map((query) =>
-        parseBirdSearch(run("bird", ["search", query, "-n", count, "--json-full", "--plain"]), query),
+        parseBirdSearch(
+          run("bird", ["search", /\bsince:/.test(query) ? query : `${query} since:${since}`, "-n", count, "--json-full", "--plain"]),
+          query,
+        ),
       );
       return mergeResults(results);
     }
