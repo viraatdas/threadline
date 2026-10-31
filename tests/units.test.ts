@@ -1,3 +1,4 @@
+import { fitNote } from "@/lib/ai";
 import { companyPipeline, describeFunding, formatMoney } from "@/lib/domain";
 import { buildMime } from "@/lib/gmail";
 import { findResultSchema } from "@/lib/ingest";
@@ -264,3 +265,17 @@ describe("company CRM helpers", () => {
   });
 });
 
+describe("fitNote", () => {
+  it("keeps whole sentences under the limit instead of trailing off", () => {
+    const note = "Saw Qonversion ship the Apple Ads report this month. We give iOS teams a fresh Mac per CI job. Would love to connect and hear how you build.";
+    expect(fitNote(note, 200)).toBe(note);
+    expect(fitNote(note, 100)).toBe("Saw Qonversion ship the Apple Ads report this month. We give iOS teams a fresh Mac per CI job.");
+    expect(fitNote(note, 60)).toBe("Saw Qonversion ship the Apple Ads report this month.");
+  });
+
+  it("cuts a single overlong sentence at a word, marked as cut", () => {
+    const cut = fitNote("Saw your post about macos runners queueing for twenty minutes on every pull request", 40);
+    expect(cut).toBe("Saw your post about macos runners…");
+    expect(cut.length).toBeLessThanOrEqual(40);
+  });
+});

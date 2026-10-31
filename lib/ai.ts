@@ -143,7 +143,7 @@ export async function draftStep(input: {
     email: firstEmail
       ? "A first cold email. Subject: 2–6 words, lower case, no clickbait. Body: under 90 words, 3 short paragraphs max, plain text, no greeting fluff, no 'I hope this finds you well', no signature (it is appended automatically). Open with the specific evidence, one sentence on what the product does for them, end with one low-friction question."
       : "A follow-up email in the same thread. Leave subject empty. Body: under 50 words, adds one new concrete detail, no 'just bumping this', no signature.",
-    linkedin_invite: `A LinkedIn connection note. Leave subject empty. Body: at most ${input.settings.inviteNoteLimit} characters including spaces. Friendly, specific, no hard pitch, no links.`,
+    linkedin_invite: `A LinkedIn connection note. Leave subject empty. Body: about ${Math.round(input.settings.inviteNoteLimit * 0.8)} characters, never more than ${input.settings.inviteNoteLimit} including spaces; two short sentences at most. Friendly, specific, no hard pitch, no links.`,
     linkedin_message: "A LinkedIn message to someone now connected. Leave subject empty. Body: under 60 words, conversational, one question, at most one link.",
     x_dm: "An X (Twitter) DM to someone whose post we saw (it is in the signals). Leave subject empty. Body: under 45 words, lower-key than email, refer to what they posted in a few words without quoting it back at length, one question, at most one link, no sign-off.",
   };
@@ -200,11 +200,23 @@ export async function draftStep(input: {
     ].join("\n"),
   });
   let body = object.body.trim().slice(0, 3000);
-  if (step.channel === "linkedin_invite" && body.length > input.settings.inviteNoteLimit) {
-    body = `${body.slice(0, input.settings.inviteNoteLimit - 1).replace(/\s+\S*$/, "")}…`;
-  }
+  if (step.channel === "linkedin_invite") body = fitNote(body, input.settings.inviteNoteLimit);
   const subject = step.channel === "email" && firstEmail ? clip(object.subject, 120) || null : null;
   return { subject, body };
+}
+
+// LinkedIn rejects a note over its limit. Keep the whole sentences that fit,
+// so the note ends where the writer ended a thought; only a single sentence
+// longer than the limit is cut mid-way.
+export function fitNote(body: string, limit: number) {
+  if (body.length <= limit) return body;
+  const sentences = body.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) ?? [];
+  let kept = "";
+  for (const sentence of sentences) {
+    if ((kept + sentence).trimEnd().length > limit) break;
+    kept += sentence;
+  }
+  return kept.trim() || `${body.slice(0, limit - 1).replace(/\s+\S*$/, "")}…`;
 }
 
 export interface DraftCrm {
@@ -255,14 +267,16 @@ export async function searchWeb(input: {
   const result = await generateText({
     model: createOpenRouter({ apiKey, appName: "Offstage Outbound" }).chat(RESEARCH_MODEL, { plugins: [{ id: "web", max_results: 6 }] }),
     output: Output.object({ schema: webSchema }),
-    system: SYSTEM,
+    // The product goes in the system prompt: the search runs on the user
+    // message, and with the pitch in it every result was about Mac CI, not the
+    // prospect, so nothing came back.
+    system: `${SYSTEM}\n\nThe founder sells:\n${productBlock(input.product)}`,
     prompt: [
-      productBlock(input.product),
-      "",
       `Today is ${today()}. Search the web for up to 5 recent, dated facts about ${company.name}${company.domain ? ` (${company.domain})` : ""}${
         input.people.length ? ` and ${input.people.map((p) => `${p.name}${p.title ? ` (${p.title})` : ""}`).join(", ")}` : ""
-      } that would help a founder write a relevant first message about the product above.`,
-      "Good: launches, releases, funding, hiring for iOS/macOS/mobile/DevOps/build/CI/agent roles, talks or posts about builds, CI, Apple platforms or agents. Prefer the last 90 days; nothing older than a year.",
+      }.`,
+      "Good: launches, releases, funding, hiring (especially iOS/macOS/mobile/DevOps/build/CI/agent roles), talks or posts about builds, CI, Apple platforms or agents. Prefer the last 90 days; nothing older than a year.",
+      `Only facts clearly about this company${company.domain ? ` (${company.domain})` : ""}; skip others with a similar name.`,
       "For each: the fact in one plain sentence (no links or markdown in it), the exact source url, and the date the page states (YYYY-MM-DD). Skip anything without a date. Return fewer findings rather than weak ones.",
       untrusted("company-record", `${company.name}${company.description ? ` — ${clip(company.description, 300)}` : ""}`),
     ].join("\n"),
