@@ -189,6 +189,9 @@ in Settings), `AI_RESEARCH_MODEL`, `AI_DRAFT_MODEL`, `BROWSER_WORKER_URL` + `BRO
   from `authorId`); without it Today opens the profile and copies the text.
   X replies aren't detected; the owner sets the stage on the prospect.
   `scout x` adds `since:` (last 90 days, `X_SINCE_DAYS`) to every query.
+- GitHub code search returns repos without `pushed_at`, so `findMacCiTeams`
+  looks each matched repo up and dates its signal by the last push; `scout
+  github` drops repos idle for 180+ days (`GITHUB_SINCE_DAYS`).
 - Signals reach research and drafting with their date (`observedAt`, a post's
   own date). Research can't score 60+ on posts over a year old, hooks must be
   current, and drafts call anything over 90 days old "a while back".

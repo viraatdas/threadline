@@ -13,7 +13,8 @@ See `AGENTS.md` for how it works and `PRODUCT.md` for why.
 
    ```sh
    pnpm scout yc "ios app, mac ci"   # Bookface search via your `yc` CLI login
-   pnpm scout github                 # uses `gh auth token`
+   pnpm scout github                 # uses `gh auth token`; skips repos idle 180+ days
+   pnpm scout ycdir "qa, app builder" # the public YC directory, no login
    pnpm scout hn --dry               # print without importing
    pnpm scout x                      # X posts about Mac pain via `bird` (last 90 days)
    ```

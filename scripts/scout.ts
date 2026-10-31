@@ -6,6 +6,7 @@
 //
 //   pnpm scout yc "ios app, mac ci"      Bookface company search via `yc`
 //   pnpm scout yc-json results.json       import saved `yc ... --json` output
+//   pnpm scout ycdir "ios testing, qa"    the public YC directory (no login)
 //   pnpm scout github                     GitHub Actions macOS/Xcode workflows
 //   pnpm scout hn                         Hacker News pain-point launches
 //   pnpm scout x ["q1, q2"]               X posts about Mac CI / Mac minis via `bird`
@@ -22,7 +23,7 @@ import { findMacCiTeams } from "@/lib/sources/github";
 import { searchHackerNews } from "@/lib/sources/hn";
 import type { FindResult } from "@/lib/sources/types";
 import { DEFAULT_X_QUERIES, mergeResults, parseBirdSearch } from "@/lib/sources/x";
-import { parseYcCliOutput } from "@/lib/sources/yc";
+import { parseYcCliOutput, searchYcDirectory } from "@/lib/sources/yc";
 
 config({ path: [".env.local", ".env"], quiet: true });
 
@@ -68,6 +69,10 @@ async function find(): Promise<FindResult> {
       if (!rest[0]) throw new Error("Usage: pnpm scout yc-json <file.json>");
       return { ...parseYcCliOutput(readFileSync(rest[0], "utf8")), source: "yc-cli" };
     }
+    case "ycdir": {
+      if (!rest.length) throw new Error('Usage: pnpm scout ycdir "phrase, phrase"');
+      return searchYcDirectory({ query: rest.join(" "), limit: Number(process.env.YC_LIMIT ?? 60) });
+    }
     case "github": {
       const token = process.env.GITHUB_TOKEN || run("gh", ["auth", "token"]).trim();
       const found = await findMacCiTeams({ token, maxOrgs: Number(rest[0]) || 40 });
@@ -94,7 +99,7 @@ async function find(): Promise<FindResult> {
       return mergeResults(results);
     }
     default:
-      throw new Error('Usage: pnpm scout <yc|yc-json|github|hn|x> [args] [--dry] [--category "Name"]');
+      throw new Error('Usage: pnpm scout <yc|yc-json|ycdir|github|hn|x> [args] [--dry] [--category "Name"]');
   }
 }
 

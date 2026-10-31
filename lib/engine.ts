@@ -207,7 +207,10 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   for (const person of dedupePeople(found)) {
     let email = person.email;
     let emailStatus = person.emailStatus;
-    if (!email && company.domain && acceptsMail) {
+    // Only a full name is worth guessing from: Apollo's search gives first
+    // names only (its lookup by id finds the real address), and first@ at a
+    // large company reaches the wrong person.
+    if (!email && company.domain && acceptsMail && !person.apolloId && person.name.trim().split(/\s+/).length >= 2) {
       const guessed = guessEmail(person.name, company.domain);
       if (guessed) {
         email = guessed;
@@ -339,9 +342,48 @@ export async function enroll(personIds: string[], campaignId: string) {
     ne(sql`coalesce(${people.campaignId}::text, '')`, campaignId),
   );
   const candidates = await database.select().from(people).where(eligible);
-  // Someone the owner already talks to stays out of a cold sequence unless the
-  // owner chose "Include anyway". If the check fails, what an earlier check
-  // found stands; the same check runs again before every send.
+  const { ready, heldBack } = await sortByTouch(candidates);
+  const enrolled = ready.length
+    ? await database
+        .update(people)
+        .set({ campaignId, stage: "active", nextStep: 0, nextStepAt: new Date(), closedReason: null, updatedAt: new Date() })
+        .where(and(eligible, inArray(people.id, ready)))
+        .returning({ id: people.id })
+    : [];
+  for (const { id } of enrolled) await skipOpenDrafts(id, "Moved to another campaign");
+  const drafted = await draftDue({ personIds: enrolled.map((p) => p.id) });
+  return { enrolled: enrolled.length, skipped: personIds.length - enrolled.length - heldBack.length, heldBack, ...drafted };
+}
+
+// Launching a campaign that held people without drafting: the "already in
+// touch" check runs again first (staging can be days before launch, or done
+// where Gmail isn't reachable), anyone now in touch goes back to the pool,
+// and the rest get their first drafts on Today.
+export async function launchCampaign(campaignId: string) {
+  const database = getDatabase();
+  const [campaign] = await database.update(campaigns).set({ active: true, updatedAt: new Date() }).where(eq(campaigns.id, campaignId)).returning();
+  if (!campaign) throw new Error("Campaign not found.");
+  const staged = await database
+    .select()
+    .from(people)
+    .where(and(eq(people.campaignId, campaignId), eq(people.stage, "active"), isNull(people.lastContactedAt)));
+  const { ready, heldBack } = await sortByTouch(staged);
+  const held = staged.filter((person) => !ready.includes(person.id)).map((person) => person.id);
+  if (held.length) {
+    await database
+      .update(people)
+      .set({ stage: "new", campaignId: null, nextStep: 0, nextStepAt: null, updatedAt: new Date() })
+      .where(inArray(people.id, held));
+  }
+  const drafted = await draftDue({ personIds: ready });
+  return { drafted: drafted.drafted, heldBack };
+}
+
+// Someone the owner already talks to stays out of a cold sequence unless the
+// owner chose "Include anyway". If the check fails, what an earlier check
+// found stands; the same check runs again before every send.
+async function sortByTouch(candidates: Person[]) {
+  const database = getDatabase();
   const gmail = await GmailClient.load().then((client) => ({ client }), () => null);
   const ready: string[] = [];
   const heldBack: string[] = [];
@@ -357,16 +399,7 @@ export async function enroll(personIds: string[], campaignId: string) {
     if (touch && candidate.metadata.inTouchOverride !== true) heldBack.push(candidate.name);
     else ready.push(candidate.id);
   });
-  const enrolled = ready.length
-    ? await database
-        .update(people)
-        .set({ campaignId, stage: "active", nextStep: 0, nextStepAt: new Date(), closedReason: null, updatedAt: new Date() })
-        .where(and(eligible, inArray(people.id, ready)))
-        .returning({ id: people.id })
-    : [];
-  for (const { id } of enrolled) await skipOpenDrafts(id, "Moved to another campaign");
-  const drafted = await draftDue({ personIds: enrolled.map((p) => p.id) });
-  return { enrolled: enrolled.length, skipped: personIds.length - enrolled.length - heldBack.length, heldBack, ...drafted };
+  return { ready, heldBack };
 }
 
 // ── Already in touch ─────────────────────────────────────────────────────────

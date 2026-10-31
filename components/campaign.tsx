@@ -137,6 +137,7 @@ function LaunchBar({ campaignId, active, staged }: { campaignId: string; active:
       const result = await launchCampaignAction(campaignId, launch);
       if (!result.ok) return void toast.error(result.error);
       toast.success(launch ? `Launched. ${result.data.drafted} draft${result.data.drafted === 1 ? "" : "s"} on Today.` : "Paused. Nothing new will be drafted.");
+      if (result.message) toast.warning(result.message);
       router.refresh();
     });
   return (

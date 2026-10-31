@@ -33,6 +33,7 @@ const harness = vi.hoisted(() => ({
   webFindings: [] as { fact: string; url: string; date: string }[],
   webSearches: 0,
   apolloTitles: [] as (string[] | undefined)[],
+  acceptsMail: false,
 }));
 
 vi.mock("@/lib/db/client", () => ({ getDatabase: () => harness.db }));
@@ -115,7 +116,7 @@ vi.mock("@/lib/sources/apollo", () => ({
 
 vi.mock("@/lib/sources/email-guess", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/sources/email-guess")>()),
-  domainAcceptsMail: async () => false,
+  domainAcceptsMail: async () => harness.acceptsMail,
 }));
 
 vi.mock("@/lib/linkedin", async (importOriginal) => {
@@ -931,6 +932,26 @@ describe("personas and campaigns", () => {
     expect(harness.apolloTitles.at(-1)).toEqual(["Head of Mobile", "CTO"]);
   });
 
+  it("guesses an email only from a full name, never from Apollo's first-name search results", async () => {
+    const { company } = await setup();
+    harness.apolloPeople = [
+      { name: "Mark", title: "CTO", apolloId: "a1b2c3d4e5f6a7b8c9d0" },
+      { name: "Pat Fullname", title: "Head of Mobile" },
+    ];
+    process.env.APOLLO_API_KEY = "test-key";
+    harness.acceptsMail = true;
+    try {
+      await engine.findPeopleForCompany(company.id, { linkedin: false });
+    } finally {
+      delete process.env.APOLLO_API_KEY;
+      harness.apolloPeople = [];
+      harness.acceptsMail = false;
+    }
+    const found = await db.select().from(schema.people).where(eq(schema.people.companyId, company.id));
+    expect(found.find((person) => person.name === "Mark")).toMatchObject({ email: null, emailStatus: null });
+    expect(found.find((person) => person.name === "Pat Fullname")).toMatchObject({ emailStatus: "guessed" });
+  });
+
   it("holds people in a campaign that isn't launched, then drafts from the CRM and the web once it is", async () => {
     const { company, person, campaign } = await setup();
     const staged = await engine.enroll([person.id], campaign.id);
@@ -939,8 +960,7 @@ describe("personas and campaigns", () => {
 
     harness.webFindings = [{ fact: "Shipped v2 of their iOS app.", url: "https://persona.dev/blog/v2", date: "2026-10-01" }];
     const searches = harness.webSearches;
-    await db.update(schema.campaigns).set({ active: true }).where(eq(schema.campaigns.id, campaign.id));
-    expect(await engine.draftDue({ personIds: [person.id] })).toMatchObject({ drafted: 1 });
+    expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 1, heldBack: [] });
     expect(harness.webSearches).toBe(searches + 1);
 
     // The web finding is on file with its source and its own date.
@@ -961,6 +981,20 @@ describe("personas and campaigns", () => {
     const [draft] = await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id));
     await engine.redraft(draft!.id);
     expect(harness.webSearches).toBe(searches + 1);
+  });
+
+  it("re-checks who the owner is in touch with at launch and returns them to the pool", async () => {
+    const { person, campaign } = await setup();
+    await engine.enroll([person.id], campaign.id);
+    harness.gmailThreads.push({ email: person.email!, id: "t-launch", at: new Date() });
+    try {
+      expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 0, heldBack: ["Pia Persona"] });
+    } finally {
+      harness.gmailThreads = harness.gmailThreads.filter((thread) => thread.id !== "t-launch");
+    }
+    const [after] = await db.select().from(schema.people).where(eq(schema.people.id, person.id));
+    expect(after).toMatchObject({ stage: "new", campaignId: null });
+    expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
   });
 
   it("previews every step for someone without saving anything", async () => {

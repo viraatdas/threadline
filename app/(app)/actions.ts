@@ -10,10 +10,10 @@ import { getDatabase } from "@/lib/db/client";
 import { campaigns, categories, companies, people, projects } from "@/lib/db/schema";
 import { campaignStepSchema, parseTitles, PERSON_STAGES, productSchema, settingsSchema } from "@/lib/domain";
 import {
-  draftDue,
   enrichCompany,
   enroll,
   findPeopleForCompany,
+  launchCampaign,
   previewSequence,
   redraft,
   refresh,
@@ -363,18 +363,13 @@ export async function saveCampaignAction(input: z.input<typeof campaignInput>) {
 // drafting anything. Launching drafts their first steps onto Today; sending
 // still waits for the owner's click there.
 export async function launchCampaignAction(campaignId: string, launch: boolean) {
-  return run(async () => {
+  const result = await run(async () => {
     const id = uuid.parse(campaignId);
-    const database = getDatabase();
-    await database.update(campaigns).set({ active: launch, updatedAt: new Date() }).where(eq(campaigns.id, id));
-    if (!launch) return { drafted: 0 };
-    const staged = await database
-      .select({ id: people.id })
-      .from(people)
-      .where(and(eq(people.campaignId, id), eq(people.stage, "active")));
-    const result = await draftDue({ personIds: staged.map((person) => person.id) });
-    return { drafted: result.drafted };
-  }, ["/", "/campaigns", "/campaigns/[id]", "/projects/[id]"]);
+    if (launch) return { ...(await launchCampaign(id)), enrolled: 0 };
+    await getDatabase().update(campaigns).set({ active: false, updatedAt: new Date() }).where(eq(campaigns.id, id));
+    return { drafted: 0, heldBack: [] as string[], enrolled: 0 };
+  }, ["/", "/campaigns", "/campaigns/[id]", "/projects/[id]", "/people"]);
+  return withHeldBack(result);
 }
 
 // What the campaign would send one person, every step, without saving or

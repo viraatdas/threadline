@@ -97,6 +97,7 @@ export async function researchCompany(input: {
       "Score how likely this company is to buy the product in the next 90 days, 0–100.",
       "90+: concrete evidence they run macOS/iOS builds or Mac-dependent agents today (e.g. a macOS CI workflow). 60–89: they clearly ship Apple-platform software or build agents that need a desktop. 30–59: plausible but unconfirmed. Below 30: no real reason.",
       `Today is ${today()}. Signals are dated. A post from the last 90 days is current evidence; one older than a year says little about today and cannot by itself justify 60+.`,
+      "Score buyers, not just pain: open-source foundations and communities, student or university groups, nonprofits, government apps and hobby projects can't pay for this; score them below 30 however much macOS CI they run.",
       "fitSummary: one or two plain sentences on why (or why not), citing the evidence.",
       "hook: one specific, verifiable observation to open a cold message with (their workflow, app, launch, product detail). It must be current: a standing fact about their product, or something from the last 90 days, never an older post. Empty string if nothing specific.",
       "targetTitles: the job titles to contact there, most likely buyer first.",
