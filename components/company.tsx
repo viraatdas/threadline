@@ -281,7 +281,9 @@ export function CompanyView({
           <div className="space-y-6">
             {ROLE_GROUPS.map((group) => {
               const members = data.people.filter((person) => group.roles.includes(person.rank.stakeholder));
-              if (!members.length && !group.empty) return null;
+              // At a founder-sized team the founders are the champions too.
+              const small = company.teamSize !== null && company.teamSize <= 15;
+              if (!members.length && (!group.empty || (small && group.roles.includes("champion")))) return null;
               return (
                 <div key={group.title}>
                   <h3 className="mb-1 text-[12px] font-medium text-ink-muted">
