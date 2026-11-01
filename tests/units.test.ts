@@ -2,7 +2,16 @@ import { fitNote, pickSources } from "@/lib/ai";
 import { companyPipeline, describeFunding, formatMoney } from "@/lib/domain";
 import { buildMime } from "@/lib/gmail";
 import { findResultSchema } from "@/lib/ingest";
-import { LinkedinClient, normalizeLinkedinUrl, parseLinkedinTime, peopleFromSearch, repliesFromInbox } from "@/lib/linkedin";
+import {
+  LinkedinClient,
+  normalizeLinkedinUrl,
+  parseLinkedinAge,
+  parseLinkedinTime,
+  peopleFromSearch,
+  postsFromActivity,
+  postStrength,
+  repliesFromInbox,
+} from "@/lib/linkedin";
 import { linkedinLoginInputSchema } from "@/lib/linkedin-login";
 import { parseManualImport } from "@/lib/manual-import";
 
@@ -144,6 +153,29 @@ describe("LinkedinClient (browser worker)", () => {
     expect(body.outputSchema.required).toEqual(["outcome", "detail"]);
     // The note travels as a JSON string so quotes and newlines can't break the task.
     expect(body.task).toContain(JSON.stringify('Hi "Ada"\nloved the post'));
+  });
+
+  it("reads a profile's posts with the worker's recipe, or with the agent on a worker without it", async () => {
+    const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    respond({ id, status: "queued" });
+    await client.startActivityRead("https://linkedin.com/in/Ada-L?trk=feed");
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body).toMatchObject({ prepare: "linkedin_activity", prepareArgs: { profile: "https://www.linkedin.com/in/ada-l" } });
+    expect(body.task).toContain("https://www.linkedin.com/in/ada-l/recent-activity/all/");
+    expect(body.outputSchema.required).toEqual(["posts"]);
+
+    calls.length = 0;
+    const replies = [
+      new Response(JSON.stringify({ error: "prepare must be one of ['linkedin_messaging']" }), { status: 422 }),
+      new Response(JSON.stringify({ id, status: "queued" })),
+    ];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return replies.shift()!;
+    });
+    expect(await client.startActivityRead("https://www.linkedin.com/in/ada-l")).toBe(id);
+    expect(JSON.parse(String(calls[1]!.init.body)).prepare).toBeUndefined();
+    await expect(client.startActivityRead("https://www.linkedin.com/company/acme")).rejects.toMatchObject({ code: "badProfile" });
   });
 
   it("asks the worker to scroll Messaging itself before the inbox read", async () => {
@@ -293,5 +325,55 @@ describe("pickSources", () => {
 
   it("drops numbers that point at no signal", () => {
     expect(pickSources([0, 3, -1], signals)).toEqual([]);
+  });
+});
+
+describe("LinkedIn activity parsing", () => {
+  const DAY = 86_400_000;
+  const now = new Date("2026-11-01T12:00:00Z");
+  // An activity id with this creation time in its upper bits.
+  const idAt = (iso: string) => (BigInt(Date.parse(iso)) * BigInt(4_194_304)).toString();
+
+  it("dates posts by their activity id, else by the age shown, and keeps only the last 90 days", () => {
+    const cache = idAt("2026-10-20T09:30:00Z");
+    const repost = idAt("2026-10-29T00:00:00Z");
+    const posts = postsFromActivity(
+      {
+        posts: [
+          { urn: `urn:li:activity:${cache}`, text: "  Shipped our\n new build cache ", when: "2w" },
+          { text: "Agents need real Macs", when: "3d • Edited", repost: true, url: `https://www.linkedin.com/posts/ada_agents-activity-${repost}-AbCd` },
+          { text: "Hiring an iOS lead", when: "5d", url: "javascript:alert(1)" },
+          { text: "No date here" },
+          { text: "From last spring", when: "6mo" },
+          { text: "Shipped our new build cache", urn: `urn:li:activity:${cache}` },
+          "not a post",
+        ],
+      },
+      now,
+    );
+    expect(posts).toEqual([
+      { id: repost, text: "Agents need real Macs", url: `https://www.linkedin.com/feed/update/urn:li:activity:${repost}/`, at: new Date("2026-10-29T00:00:00Z"), repost: true },
+      { id: null, text: "Hiring an iOS lead", url: null, at: new Date(now.getTime() - 5 * DAY), repost: false },
+      { id: cache, text: "Shipped our new build cache", url: `https://www.linkedin.com/feed/update/urn:li:activity:${cache}/`, at: new Date("2026-10-20T09:30:00Z"), repost: false },
+    ]);
+    expect(postsFromActivity({ posts: "nope" }, now)).toEqual([]);
+    expect(postsFromActivity(null, now)).toEqual([]);
+  });
+
+  it("reads the ages LinkedIn shows on posts", () => {
+    expect(parseLinkedinAge("30m", now)).toEqual(new Date(now.getTime() - 30 * 60_000));
+    expect(parseLinkedinAge("5h", now)).toEqual(new Date(now.getTime() - 5 * 3_600_000));
+    expect(parseLinkedinAge("2w • Edited", now)).toEqual(new Date(now.getTime() - 14 * DAY));
+    expect(parseLinkedinAge("1mo", now)).toEqual(new Date(now.getTime() - 30 * DAY));
+    expect(parseLinkedinAge("3 weeks ago", now)).toEqual(new Date(now.getTime() - 21 * DAY));
+    expect(parseLinkedinAge("1yr", now)).toEqual(new Date(now.getTime() - 365 * DAY));
+    expect(parseLinkedinAge("Promoted", now)).toBeNull();
+    expect(parseLinkedinAge(undefined, now)).toBeNull();
+  });
+
+  it("scores posts on builds, CI, Apple platforms, agents or infra higher, and pain highest", () => {
+    expect(postStrength("Our Xcode builds take 40 minutes")).toBe(3);
+    expect(postStrength("We're hiring a DevOps lead")).toBe(2);
+    expect(postStrength("Great offsite in Lisbon")).toBe(1);
   });
 });

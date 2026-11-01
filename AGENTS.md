@@ -63,7 +63,7 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
 | `lib/engine.ts` | Research, find people, enroll, draft due steps, send, skip, reply/bounce detection, `refresh()`. |
 | `lib/ai.ts` | `researchCompany` (Haiku: score 0–100, fit, hook, titles), `draftStep` (Sonnet; reads the CRM: persona, size, funding, role, colleagues already written to, owner notes; returns the signals it refers to, stored as `messages.metadata.sources` and linked on Today), `searchWeb` (OpenRouter web plugin, which searches on the user message, so the pitch sits in the system prompt: dated facts, kept only if their URL is one of the search's citations), `fitNote` (LinkedIn notes trimmed to whole sentences) and `suggestPersonas` (ideas that prefill the persona editor). |
 | `lib/gmail.ts` | OAuth (`gmail.send` + `gmail.readonly`), token refresh, MIME building, threaded sends, reply/bounce lookup. Plain fetch, no googleapis. |
-| `lib/linkedin.ts` | Client for our browser worker (`BROWSER_WORKER_URL`/`_TOKEN`): one narrowly worded agent run per LinkedIn action (invite, message, people search, read-only inbox check) with a step cap and a JSON output schema. Runs are async: queue → poll. |
+| `lib/linkedin.ts` | Client for our browser worker (`BROWSER_WORKER_URL`/`_TOKEN`): one narrowly worded agent run per LinkedIn action (invite, message, people search, read-only inbox check, read-only recent-posts read) with a step cap and a JSON output schema. Runs are async: queue → poll. `postsFromActivity` dates posts by their activity id (its upper bits are the creation time), else by the age shown. |
 | `lib/fits.ts` | `loadFits` (every project's fit for some companies, with project and persona), `pickFit` (the project in view's, or the best across projects), `fitView` (what ranking reads), `fileCompanies` (file companies in a project, optionally under a persona). |
 | `lib/current-project.ts` | The project in view, from the sidebar switcher's cookie (`threadline-project`; `all` = every project; default the first). Pages and actions read it; loaders and the engine take `projectId` explicitly. |
 | `lib/queries.ts` | Read-side loaders for each page, each taking the project in view (null = all); `loadProspects` returns companies as accounts (firmographics, where they stand, top 3 key stakeholders: deciders first, then champions, by rank); `loadProjects`/`loadProject` give each project its categories (with counts) and campaigns; `loadPeople` ranks everyone and computes reply rates by role/channel/campaign. Rows carry every project the company is in (`fits` / `projects`) so the UI can say "Also in Libra" or "Libra: <campaign>"; People has an "In several projects" view. |
@@ -103,7 +103,11 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    finding on `people.metadata.inTouch`; those people stay `new` unless
    included anyway, and drafts for included ones are told not to write a cold
    intro. The rest get `stage=active, nextStep=0, nextStepAt=now` and
-   `draftDue`, which writes one draft per due step. Steps the person can't
+   `draftDue`, which writes one draft per due step. In a campaign with
+   LinkedIn steps, enroll (staged or not) and launch first queue a read of
+   each person's recent LinkedIn posts (`queueActivityReads`: once a month per
+   person, `settings.dailyActivityReads` a day, 0 = off); their first LinkedIn
+   or email draft waits up to 30 minutes for it (`waiting` in the result). Steps the person can't
    receive (no email / bounced / no LinkedIn / no X) are recorded as `skipped` and the
    sequence moves on in the same pass.
 5. **Send** (Today): claim the row (`draft|failed → sending`) so double clicks
@@ -119,7 +123,7 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    LinkedIn workflows, check Gmail threads/addresses for replies and bounces,
    read the LinkedIn inbox (daily for the conversation list, every 4h while
    someone reached there is active; the cron waits up to 2 min for it),
-   `draftDue`, then `checkHealth` (Gmail grant works, LinkedIn signed in, home
+   collect finished post reads into `linkedin` signals, `draftDue`, then `checkHealth` (Gmail grant works, LinkedIn signed in, home
    route online, no LinkedIn action queued >3h, inbox read within 2 days).
    What it finds, plus any refresh errors, goes to `runtime.health` and shows
    as "Needs attention" on Today, as does a refresh older than 3h.
@@ -223,6 +227,15 @@ in Settings), `AI_RESEARCH_MODEL`, `AI_DRAFT_MODEL`, `BROWSER_WORKER_URL` + `BRO
   the saved list (newest first, up to 500); an empty read changes nothing.
   A person search that outlasts its wait leaves
   its run id in `companies.metadata.linkedinSearchRun` for the next click.
+  The recent-posts read opens only `/in/<slug>/recent-activity/all/` (the
+  `linkedin_activity` recipe validates the profile URL; callers can't pass a
+  page or script) and reads post URNs, text and age itself; the agent reads
+  the page only when that fails. State lives in
+  `people.metadata.linkedinActivity` (`runId`, `queuedAt`, `checkedAt`,
+  `failedAt`, `posts`). A worker deployed before the recipe returns 422 and
+  the app falls back to an agent-only run. Posts become `linkedin` signals
+  (URL `feed/update/urn:li:activity:<id>`, `observedAt` = the post's time,
+  last 90 days, at most 5).
 - The worker runs one LinkedIn task at a time (queue) and never logs task
   text, page content or cookies. If it restarts mid-run, that run fails with
   "check LinkedIn before retrying" rather than replaying a send.

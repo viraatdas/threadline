@@ -156,7 +156,16 @@ export function PeopleTable({
       const result = await enrollAction(ids, campaignId);
       if (!result.ok) return void toast.error(result.error);
       if (result.message) toast.warning(result.message);
-      else toast.success(`Enrolled ${result.data.enrolled}. ${result.data.drafted ? "Drafts are on Today." : "They wait in the campaign until it launches."}`);
+      else
+        toast.success(
+          `Enrolled ${result.data.enrolled}. ${
+            result.data.waiting
+              ? `${result.data.drafted ? "Some drafts are on Today; the rest" : "Drafts"} follow once their recent LinkedIn posts are read (a few minutes).`
+              : result.data.drafted
+                ? "Drafts are on Today."
+                : "They wait in the campaign until it launches."
+          }`,
+        );
       setSelected(new Set());
       router.refresh();
     });

@@ -80,6 +80,13 @@ class FakeBrowser:
         worker._write_json(worker.STATE, {"cookies": [{"name": "li_at", "value": "v", "domain": ".www.linkedin.com", "expires": time.time() + 86400}]})
 
 
+def test_activity_recipe_opens_only_the_profiles_posts():
+    page, _script = worker.PREPARE["linkedin_activity"]
+    assert page({"profile": "https://www.linkedin.com/in/ada-l/"}) == "https://www.linkedin.com/in/ada-l/recent-activity/all/"
+    with pytest.raises(ValueError):
+        page({"profile": "https://www.linkedin.com/company/acme"})
+
+
 def test_parse_inputs_accepts_only_known_events():
     ok = worker.parse_inputs({"events": [{"type": "down", "x": 10, "y": 20}, {"type": "text", "text": "hi"}, {"type": "key", "key": "Enter"}, {"type": "scroll", "x": 1, "y": 1, "dy": -120}]})
     assert ok == [{"type": "down", "x": 10.0, "y": 20.0}, {"type": "text", "text": "hi"}, {"type": "key", "key": "Enter"}, {"type": "scroll", "x": 1.0, "y": 1.0, "dy": -120.0}]
@@ -150,6 +157,10 @@ def test_http_surface(monkeypatch):
 
         # Prepare names a fixed recipe; anything else is refused.
         assert client.post("/runs", json={"task": "x", "prepare": "evil"}, headers=AUTH).status_code == 422
+        # The activity recipe takes a LinkedIn profile URL and nothing else.
+        for profile in [None, "https://evil.com/in/x", "https://www.linkedin.com/in/x/../../feed", "javascript:alert(1)"]:
+            refused = client.post("/runs", json={"task": "x", "prepare": "linkedin_activity", "prepareArgs": {"profile": profile}}, headers=AUTH)
+            assert refused.status_code == 422
 
         # A run queued while the owner is signing in waits for the view to close.
         created = client.post("/runs", json={"task": "send it", "outputSchema": SEND_SCHEMA, "maxSteps": 500}, headers=AUTH).json()

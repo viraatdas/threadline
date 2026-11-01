@@ -1,6 +1,9 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
+
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { z } from "zod";
 
 import { draftStep, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
 import { getDatabase } from "@/lib/db/client";
@@ -23,11 +26,15 @@ import { fileCompanies, fitView, loadFits, pickFit } from "@/lib/fits";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
 import {
+  activityUrl,
   conversationsFromInbox,
   LinkedinClient,
+  LinkedinError,
   normalizeLinkedinUrl,
   parseLinkedinTime,
   peopleFromSearch,
+  postsFromActivity,
+  postStrength,
   repliesFromInbox,
   workerConfig,
 } from "@/lib/linkedin";
@@ -376,6 +383,8 @@ export async function enroll(personIds: string[], campaignId: string) {
     const companyIds = candidates.flatMap((person) => (person.companyId && ready.includes(person.id) ? [person.companyId] : []));
     await fileCompanies(companyIds, campaign.projectId);
   }
+  // Staged people are read too, so their posts are on file by launch.
+  if (campaign.steps.some((step) => isLinkedin(step.channel))) await queueActivityReads(enrolled.map((p) => p.id)).catch(() => 0);
   const drafted = await draftDue({ personIds: enrolled.map((p) => p.id) });
   return {
     enrolled: enrolled.length,
@@ -435,8 +444,9 @@ export async function launchCampaign(campaignId: string) {
       .set({ stage: "new", campaignId: null, nextStep: 0, nextStepAt: null, updatedAt: new Date() })
       .where(inArray(people.id, held));
   }
+  if (campaign.steps.some((step) => isLinkedin(step.channel))) await queueActivityReads(ready).catch(() => 0);
   const drafted = await draftDue({ personIds: ready });
-  return { drafted: drafted.drafted, heldBack };
+  return { drafted: drafted.drafted, heldBack, waiting: drafted.waiting };
 }
 
 // Someone the owner already talks to stays out of a cold sequence unless the
@@ -555,7 +565,7 @@ async function advance(person: Pick<Person, "id">, campaign: Campaign, sentStep:
 // person can't receive (no email, no LinkedIn URL, bounced) are skipped so the
 // sequence keeps moving instead of stalling silently.
 export async function draftDue(options: { personIds?: string[]; limit?: number } = {}) {
-  if (options.personIds && options.personIds.length === 0) return { drafted: 0, closed: 0, errors: [] as string[] };
+  if (options.personIds && options.personIds.length === 0) return { drafted: 0, closed: 0, errors: [] as string[], waiting: 0 };
   const database = getDatabase();
   const now = new Date();
   const due = await database
@@ -577,6 +587,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
   const productOf = await loadProducts();
   let drafted = 0;
   let closed = 0;
+  let waiting = 0;
   const errors: string[] = [];
   await mapLimit(due, 4, async ({ person, campaign }) => {
     let current = person;
@@ -616,6 +627,12 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
         current = updated!;
         continue;
       }
+      // Their recent LinkedIn posts are being read: the message waits for them,
+      // briefly (ACTIVITY_HOLD_MS), so it can mention one.
+      if ((isLinkedin(step.channel) || step.channel === "email") && awaitingActivity(current, now.getTime())) {
+        waiting += 1;
+        return;
+      }
       try {
         const product = productOf(campaign.projectId);
         const context = await draftingContext(current, campaign.projectId, product);
@@ -651,7 +668,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
       return;
     }
   });
-  return { drafted, closed, errors };
+  return { drafted, closed, errors, waiting };
 }
 
 // Everything a draft is written from: the company and its dated signals
@@ -752,6 +769,139 @@ async function refreshWebSignals(company: Company, product: Product, person: Pic
 }
 
 // Why a step can't reach this person, or null when it can.
+// ── LinkedIn activity ────────────────────────────────────────────────────────
+// Before someone in a sequence with LinkedIn steps is written to, the browser
+// worker reads their recent posts (read-only: their Posts activity page), which
+// become dated `linkedin` signals a draft can cite and Today can link. Reads
+// are queued at enroll and launch and collected by refresh, at most once a
+// month per person and settings.dailyActivityReads a day. Their first LinkedIn
+// or email draft waits up to ACTIVITY_HOLD_MS for the read, then goes without.
+const ACTIVITY_EVERY = 30 * DAY;
+const ACTIVITY_RETRY = DAY;
+const ACTIVITY_HOLD_MS = 30 * 60 * 1000;
+// A run this old is lost (worker redeployed, home offline for hours).
+const ACTIVITY_LOST_MS = 6 * 60 * 60 * 1000;
+
+const activityStateSchema = z.object({
+  runId: z.string().nullish(),
+  queuedAt: z.string().nullish(),
+  checkedAt: z.string().nullish(),
+  failedAt: z.string().nullish(),
+  posts: z.number().nullish(),
+});
+type ActivityState = z.infer<typeof activityStateSchema>;
+
+const readActivity = (metadata: Record<string, unknown>): ActivityState => activityStateSchema.safeParse(metadata.linkedinActivity).data ?? {};
+const storeActivity = (state: ActivityState) =>
+  sql`(${people.metadata} - 'linkedinActivity') || ${JSON.stringify({ linkedinActivity: state })}::jsonb`;
+const ageOf = (iso: string | null | undefined, now: number) => (iso ? now - Date.parse(iso) : Infinity);
+
+function awaitingActivity(person: Pick<Person, "metadata">, now: number) {
+  const state = readActivity(person.metadata);
+  return Boolean(state.runId) && ageOf(state.queuedAt, now) < ACTIVITY_HOLD_MS;
+}
+
+export async function queueActivityReads(personIds: string[]): Promise<number> {
+  if (!personIds.length) return 0;
+  const settings = await loadSettings();
+  if (settings.dailyActivityReads <= 0) return 0;
+  const database = getDatabase();
+  const now = Date.now();
+  const due = (
+    await database
+      .select()
+      .from(people)
+      .where(and(inArray(people.id, personIds), isNotNull(people.linkedinUrl), isNotNull(people.companyId)))
+  ).filter((person) => {
+    const state = readActivity(person.metadata);
+    if (state.runId && ageOf(state.queuedAt, now) < ACTIVITY_LOST_MS) return false;
+    return ageOf(state.checkedAt, now) >= ACTIVITY_EVERY && ageOf(state.failedAt, now) >= ACTIVITY_RETRY;
+  });
+  if (!due.length) return 0;
+  const [today] = await database
+    .select({ count: sql<number>`count(*)::int` })
+    .from(people)
+    .where(sql`(${people.metadata}->'linkedinActivity'->>'queuedAt')::timestamptz > ${new Date(now - DAY).toISOString()}::timestamptz`);
+  const room = settings.dailyActivityReads - (today?.count ?? 0);
+  if (room <= 0) return 0;
+  const client = await LinkedinClient.load();
+  if (!client) return 0;
+  let queued = 0;
+  for (const person of due.slice(0, room)) {
+    const state = readActivity(person.metadata);
+    let runId: string;
+    try {
+      runId = await client.startActivityRead(person.linkedinUrl!);
+    } catch (error) {
+      if (error instanceof LinkedinError && error.code === "badProfile") {
+        await database.update(people).set({ metadata: storeActivity({ ...state, failedAt: new Date().toISOString() }) }).where(eq(people.id, person.id));
+        continue;
+      }
+      // The worker is down or refusing: drafts go ahead without the posts.
+      break;
+    }
+    await database
+      .update(people)
+      .set({ metadata: storeActivity({ ...state, runId, queuedAt: new Date().toISOString() }) })
+      .where(eq(people.id, person.id));
+    queued += 1;
+  }
+  return queued;
+}
+
+async function collectActivityReads(): Promise<number> {
+  const database = getDatabase();
+  const waiting = await database
+    .select()
+    .from(people)
+    .where(sql`${people.metadata}->'linkedinActivity'->>'runId' is not null`)
+    .limit(30);
+  if (!waiting.length) return 0;
+  const client = await LinkedinClient.load();
+  if (!client) return 0;
+  const now = new Date();
+  const settle = (person: Person, state: ActivityState) =>
+    database.update(people).set({ metadata: storeActivity(state) }).where(eq(people.id, person.id));
+  let read = 0;
+  for (const person of waiting) {
+    const state = readActivity(person.metadata);
+    const run = await client.workflow(state.runId!).catch(() => null);
+    if (!run) continue;
+    if (run.status === "pending" || run.status === "running") {
+      if (ageOf(state.queuedAt, now.getTime()) > ACTIVITY_LOST_MS) await settle(person, { ...state, runId: null, failedAt: now.toISOString() });
+      continue;
+    }
+    if (run.status === "failed") {
+      await settle(person, { ...state, runId: null, failedAt: now.toISOString() });
+      continue;
+    }
+    const posts = person.companyId ? postsFromActivity(run.data, now) : [];
+    if (posts.length) {
+      await database
+        .insert(signals)
+        .values(
+          posts.map((post) => ({
+            companyId: person.companyId!,
+            kind: "linkedin",
+            title: post.text,
+            // Signals belong to the company, so drafts for colleagues see who posted.
+            detail: `${person.name} on LinkedIn${post.repost ? " (repost)" : ""}`,
+            url: post.url ?? activityUrl(person.linkedinUrl!),
+            strength: postStrength(post.text),
+            observedAt: post.at,
+            dedupeKey: post.id
+              ? `linkedin:${post.id}`
+              : `linkedin:${person.id}:${createHash("sha256").update(post.text).digest("hex").slice(0, 16)}`,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+    await settle(person, { ...state, runId: null, checkedAt: now.toISOString(), posts: posts.length });
+    read += 1;
+  }
+  return read;
+}
+
 function unreachableOn(person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl">, channel: Channel) {
   if (channel === "email") return !person.email || person.emailStatus === "bounced" ? "No usable email address" : null;
   if (channel === "x_dm") return person.twitterUrl ? null : "No X profile";
@@ -1244,6 +1394,11 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
   });
   const linkedinReplies = await checkLinkedinReplies(options.inboxWaitMs ?? 0).catch((error: unknown) => {
     problems.push(`LinkedIn: ${error instanceof Error ? error.message : "inbox check failed"}`);
+    return 0;
+  });
+  // Posts read since the last check go on file before the drafts they were held for.
+  await collectActivityReads().catch((error: unknown) => {
+    problems.push(`LinkedIn activity: ${describeError(error)}`);
     return 0;
   });
   const drafts = await draftDue({ limit: 30 });

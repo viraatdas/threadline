@@ -43,6 +43,9 @@ export const settingsSchema = z.object({
   dailyLinkedinLimit: z.number().int().min(0).max(100),
   // 200 for free LinkedIn accounts, 300 with Premium.
   inviteNoteLimit: z.number().int().min(0).max(300),
+  // LinkedIn profiles whose recent posts the worker reads before drafting, per
+  // 24h; 0 turns reading off.
+  dailyActivityReads: z.number().int().min(0).max(100),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -68,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyEmailLimit: 40,
   dailyLinkedinLimit: 20,
   inviteNoteLimit: 200,
+  dailyActivityReads: 25,
 };
 
 export const DEFAULT_CAMPAIGN = {
