@@ -7,7 +7,7 @@ import { toast } from "sonner";
 
 import { includeAnywayAction, redraftAction, refreshAction, sendAction, skipAction, updatePersonAction } from "@/app/(app)/actions";
 import { Button, Empty, Input, Section, Status, Textarea, relativeTime } from "@/components/ui";
-import { CHANNEL_LABELS, describeInTouch, readInTouch } from "@/lib/domain";
+import { CHANNEL_LABELS, describeInTouch, LINKEDIN_CHANNELS, readInTouch, readSources, SIGNAL_LABELS, type DraftSource } from "@/lib/domain";
 import type { TodayData } from "@/lib/queries";
 
 export function Today({ data }: { data: TodayData }) {
@@ -129,10 +129,12 @@ function DraftCard({ row }: { row: Row }) {
   const { message, person, company, campaign } = row;
   const [subject, setSubject] = useState(message.subject ?? "");
   const [body, setBody] = useState(message.body);
+  const [sources, setSources] = useState(() => readSources(message.metadata));
   const [pending, startTransition] = useTransition();
   const [gone, setGone] = useState(false);
   const isEmail = message.channel === "email";
   const isX = message.channel === "x_dm";
+  const isLinkedin = (LINKEDIN_CHANNELS as readonly string[]).includes(message.channel);
   const firstEmail = isEmail && message.subject !== null;
   const stepCount = campaign?.steps.length ?? 0;
   const limit = message.channel === "linkedin_invite" ? 300 : null;
@@ -185,6 +187,7 @@ function DraftCard({ row }: { row: Row }) {
       const result = await redraftAction(message.id);
       if (!result.ok) return void toast.error(result.error);
       setBody(result.data.body);
+      setSources(result.data.sources);
       if (result.data.subject) setSubject(result.data.subject);
     });
 
@@ -261,8 +264,14 @@ function DraftCard({ row }: { row: Row }) {
             {body.length} characters (LinkedIn notes: 200 free, 300 Premium)
           </p>
         ) : null}
+        <SourceList sources={sources} />
         {isEmail ? <p className="text-[12px] text-ink-faint">Your signature is added when it sends.</p> : null}
         {isX ? <p className="text-[12px] text-ink-faint">Opens X with this message filled in. You press send there; this step is then marked sent.</p> : null}
+        {isLinkedin ? (
+          <p className="text-[12px] text-ink-faint">
+            Sends from your LinkedIn account through the browser worker, in a minute or two. It&apos;s confirmed on the next check.
+          </p>
+        ) : null}
       </div>
       <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3">
         <Button variant="ghost" size="sm" onClick={skip} disabled={pending}>
@@ -279,6 +288,35 @@ function DraftCard({ row }: { row: Row }) {
         </Button>
       </footer>
     </article>
+  );
+}
+
+// What the draft refers to, so the owner can open the post or page before
+// sending a message that mentions it.
+export function SourceList({ sources }: { sources: DraftSource[] }) {
+  if (!sources.length) return null;
+  const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return (
+    <div className="text-[12px] text-ink-muted">
+      <p className="font-medium text-ink">Refers to</p>
+      <ul className="mt-1 space-y-1">
+        {sources.map((source) => (
+          <li key={`${source.kind}${source.url ?? source.title}`} className="flex min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0">
+              {SIGNAL_LABELS[source.kind] ?? source.kind} · {day(source.date)} ·
+            </span>
+            {source.url ? (
+              <a href={source.url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1 text-accent-strong hover:underline">
+                <span className="truncate">{source.title}</span>
+                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+              </a>
+            ) : (
+              <span className="truncate">{source.title}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

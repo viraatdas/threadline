@@ -16,7 +16,7 @@ import {
   type Message,
   type Person,
 } from "@/lib/db/schema";
-import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type InTouch, type Product } from "@/lib/domain";
+import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type DraftSource, type InTouch, type Product } from "@/lib/domain";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
 import {
@@ -581,6 +581,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
             subject: draft.subject,
             body: draft.body,
             dueAt: current.nextStepAt ?? now,
+            metadata: { sources: draft.sources },
           })
           .onConflictDoNothing();
         drafted += 1;
@@ -713,13 +714,13 @@ export async function previewSequence(campaignId: string, personId: string) {
   const product = (await loadProducts())(campaign.projectId);
   const context = await draftingContext(person, product);
   const history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[] = [...context.history];
-  const steps: { channel: Channel; waitDays: number; subject: string | null; body: string; skipped: string | null }[] = [];
+  const steps: { channel: Channel; waitDays: number; subject: string | null; body: string; sources: DraftSource[]; skipped: string | null }[] = [];
   let at = Date.now();
   for (const [index, step] of campaign.steps.entries()) {
     at += (index === 0 ? 0 : step.waitDays) * DAY;
     const skipped = unreachableOn(person, step.channel);
     if (skipped) {
-      steps.push({ channel: step.channel, waitDays: step.waitDays, subject: null, body: "", skipped });
+      steps.push({ channel: step.channel, waitDays: step.waitDays, subject: null, body: "", sources: [], skipped });
       continue;
     }
     const draft = await draftStep({
@@ -734,7 +735,7 @@ export async function previewSequence(campaignId: string, personId: string) {
       inTouch: context.inTouch,
       crm: context.crm,
     });
-    steps.push({ channel: step.channel, waitDays: step.waitDays, subject: draft.subject, body: draft.body, skipped: null });
+    steps.push({ channel: step.channel, waitDays: step.waitDays, subject: draft.subject, body: draft.body, sources: draft.sources, skipped: null });
     // Later steps read the earlier ones as sent, so follow-ups read as follow-ups.
     history.push({ channel: step.channel, direction: "out", subject: draft.subject, body: draft.body, sentAt: new Date(at) });
   }
@@ -773,7 +774,7 @@ export async function redraft(messageId: string) {
   });
   await database
     .update(messages)
-    .set({ subject: draft.subject, body: draft.body, status: "draft", error: null, updatedAt: new Date() })
+    .set({ subject: draft.subject, body: draft.body, status: "draft", error: null, metadata: { ...row.message.metadata, sources: draft.sources }, updatedAt: new Date() })
     .where(eq(messages.id, messageId));
   return draft;
 }

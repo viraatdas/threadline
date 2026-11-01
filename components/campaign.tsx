@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { launchCampaignAction, previewSequenceAction } from "@/app/(app)/actions";
 import { PeopleTable } from "@/components/people";
+import { SourceList } from "@/components/today";
 import { Button, Section, Select, Status } from "@/components/ui";
 import { CHANNEL_LABELS } from "@/lib/domain";
 import type { CampaignData } from "@/lib/queries";
@@ -218,7 +219,12 @@ function SequencePreview({ campaignId, people }: { campaignId: string; people: C
                 {step.skipped ? (
                   <p className="mt-1 text-[13px] text-ink-faint">Skipped: {step.skipped.toLowerCase()}.</p>
                 ) : (
-                  <p className="mt-1 whitespace-pre-line text-[13px] leading-6">{step.body}</p>
+                  <>
+                    <p className="mt-1 whitespace-pre-line text-[13px] leading-6">{step.body}</p>
+                    <div className="mt-2">
+                      <SourceList sources={step.sources} />
+                    </div>
+                  </>
                 )}
               </article>
             );

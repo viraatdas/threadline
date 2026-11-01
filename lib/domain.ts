@@ -154,6 +154,35 @@ export function readInTouch(metadata: Record<string, unknown>): InTouch | null {
   return parsed.success ? parsed.data : null;
 }
 
+// The signals a draft says it refers to (the post, launch or repo it
+// mentions). Stored on the message so Today can link the owner to them.
+const draftSourceSchema = z.object({
+  kind: z.string(),
+  title: z.string(),
+  url: z.string().nullable(),
+  date: z.string(),
+});
+export type DraftSource = z.infer<typeof draftSourceSchema>;
+
+export function readSources(metadata: Record<string, unknown>): DraftSource[] {
+  const parsed = z.array(draftSourceSchema).safeParse(metadata.sources);
+  // Signal URLs come from scraped pages: only plain web links become hrefs.
+  return parsed.success ? parsed.data.map((source) => ({ ...source, url: source.url && /^https?:\/\//i.test(source.url) ? source.url : null })) : [];
+}
+
+export const SIGNAL_LABELS: Record<string, string> = {
+  x: "X post",
+  web: "Web",
+  github_macos_ci: "GitHub",
+  github_ios: "GitHub",
+  yc: "YC",
+  hn: "Hacker News",
+  website: "Website",
+  hiring: "Hiring",
+  linkedin: "LinkedIn",
+  manual: "Note",
+};
+
 export function describeInTouch(touch: InTouch) {
   const day = (iso: string) =>
     new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });

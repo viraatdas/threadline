@@ -1,4 +1,4 @@
-import { fitNote } from "@/lib/ai";
+import { fitNote, pickSources } from "@/lib/ai";
 import { companyPipeline, describeFunding, formatMoney } from "@/lib/domain";
 import { buildMime } from "@/lib/gmail";
 import { findResultSchema } from "@/lib/ingest";
@@ -277,5 +277,21 @@ describe("fitNote", () => {
     const cut = fitNote("Saw your post about macos runners queueing for twenty minutes on every pull request", 40);
     expect(cut).toBe("Saw your post about macos runners…");
     expect(cut.length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("pickSources", () => {
+  const signal = (title: string, url: string | null) => ({ kind: "x", title, detail: null, url, strength: 3, observedAt: new Date("2026-10-20T15:00:00Z") });
+  const signals = [signal("Honeymoon, but everything runs through my MacBook", "https://x.com/richie/status/1"), signal("Funding", null)];
+
+  it("maps the model's signal numbers to what the draft refers to", () => {
+    expect(pickSources([1, 1, 2], signals)).toEqual([
+      { kind: "x", title: "Honeymoon, but everything runs through my MacBook", url: "https://x.com/richie/status/1", date: "2026-10-20" },
+      { kind: "x", title: "Funding", url: null, date: "2026-10-20" },
+    ]);
+  });
+
+  it("drops numbers that point at no signal", () => {
+    expect(pickSources([0, 3, -1], signals)).toEqual([]);
   });
 });

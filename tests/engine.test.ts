@@ -9,6 +9,7 @@ import { migrate as migratePostgres } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 
 import * as schema from "@/lib/db/schema";
+import { readSources } from "@/lib/domain";
 
 const harness = vi.hoisted(() => ({
   db: undefined as unknown,
@@ -40,11 +41,22 @@ vi.mock("@/lib/db/client", () => ({ getDatabase: () => harness.db }));
 
 vi.mock("@/lib/ai", () => ({
   researchCompany: async () => ({ score: 88, fitSummary: "Runs macOS CI.", hook: "Your ios.yml", targetTitles: ["CTO"] }),
-  draftStep: async (input: { stepIndex: number; history: unknown[]; campaign: { steps: { channel: string }[] }; crm?: unknown; signals: { kind: string; title: string }[] }) => {
+  draftStep: async (input: {
+    stepIndex: number;
+    history: unknown[];
+    campaign: { steps: { channel: string }[] };
+    crm?: unknown;
+    signals: { kind: string; title: string; url: string | null; observedAt: Date }[];
+  }) => {
     harness.draftInputs.push({ crm: input.crm, signals: input.signals });
     const channel = input.campaign.steps[input.stepIndex]!.channel;
     const firstEmail = channel === "email" && input.history.length === 0;
-    return { subject: firstEmail ? "mac ci at acme" : null, body: `step ${input.stepIndex + 1} body` };
+    // Like the model, cite the web finding the message opens with.
+    const sources = input.signals
+      .filter((signal) => signal.kind === "web")
+      .slice(0, 1)
+      .map((signal) => ({ kind: signal.kind, title: signal.title, url: signal.url, date: signal.observedAt.toISOString().slice(0, 10) }));
+    return { subject: firstEmail ? "mac ci at acme" : null, body: `step ${input.stepIndex + 1} body`, sources };
   },
   searchWeb: async () => {
     harness.webSearches += 1;
@@ -977,8 +989,11 @@ describe("personas and campaigns", () => {
     });
     expect(input.signals.some((signal) => signal.kind === "web")).toBe(true);
 
-    // Within two weeks the next draft reuses what the web search found.
+    // The draft keeps what it refers to, so Today can link the page.
     const [draft] = await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id));
+    expect(readSources(draft!.metadata)).toEqual([{ kind: "web", title: "Shipped v2 of their iOS app.", url: "https://persona.dev/blog/v2", date: "2026-10-01" }]);
+
+    // Within two weeks the next draft reuses what the web search found.
     await engine.redraft(draft!.id);
     expect(harness.webSearches).toBe(searches + 1);
   });

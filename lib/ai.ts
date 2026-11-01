@@ -5,7 +5,7 @@ import { generateObject, generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 
 import type { Company, Message, Person, Signal } from "@/lib/db/schema";
-import type { CampaignStep, Product, Settings } from "@/lib/domain";
+import type { CampaignStep, DraftSource, Product, Settings } from "@/lib/domain";
 import type { WebsiteSnapshot } from "@/lib/sources/website";
 
 // OpenRouter when OPENROUTER_API_KEY is set (the gateway's free tier can't
@@ -39,14 +39,14 @@ function productBlock(product: Product) {
   return [`Product: ${product.name} (${product.url})`, `Pitch:\n${product.pitch}`, `Ideal customer:\n${product.icp}`].join("\n");
 }
 
-type SignalLine = Pick<Signal, "kind" | "title" | "detail" | "strength" | "observedAt">;
+type SignalLine = Pick<Signal, "kind" | "title" | "detail" | "url" | "strength" | "observedAt">;
 
 // Each signal carries the day it happened (a post's date, not when we found
 // it), so research and drafts can tell a post from last week from one in 2022.
 function signalLines(signals: SignalLine[]) {
   return signals
     .slice(0, 8)
-    .map((s) => `- [${s.kind}, ${s.observedAt.toISOString().slice(0, 10)}, strength ${s.strength}] ${clip(s.title, 200)}${s.detail ? ` — ${clip(s.detail, 200)}` : ""}`)
+    .map((s, index) => `${index + 1}. [${s.kind}, ${s.observedAt.toISOString().slice(0, 10)}, strength ${s.strength}] ${clip(s.title, 200)}${s.detail ? ` — ${clip(s.detail, 200)}` : ""}`)
     .join("\n");
 }
 
@@ -118,7 +118,19 @@ export async function researchCompany(input: {
 const draftSchema = z.object({
   subject: z.string(),
   body: z.string(),
+  sources: z.array(z.number().int()),
 });
+
+// The signals (numbered from 1, as listed to the model) a draft says it
+// refers to; anything out of range is dropped.
+export function pickSources(numbers: number[], signals: SignalLine[]): DraftSource[] {
+  return [...new Set(numbers)]
+    .flatMap((n) => {
+      const signal = signals.slice(0, 8)[n - 1];
+      return signal ? [{ kind: signal.kind, title: clip(signal.title, 200), url: signal.url, date: signal.observedAt.toISOString().slice(0, 10) }] : [];
+    })
+    .slice(0, 3);
+}
 
 export async function draftStep(input: {
   settings: Settings;
@@ -135,7 +147,7 @@ export async function draftStep(input: {
   // (size, funding, …), their role, colleagues already written to, and the
   // owner's own notes.
   crm?: DraftCrm | undefined;
-}): Promise<{ subject: string | null; body: string }> {
+}): Promise<{ subject: string | null; body: string; sources: DraftSource[] }> {
   const step = input.campaign.steps[input.stepIndex];
   if (!step) throw new Error("Campaign step does not exist.");
   const firstEmail = !input.history.some((m) => m.channel === "email" && m.direction === "out");
@@ -197,12 +209,13 @@ export async function draftStep(input: {
         : "",
       "",
       `Use their first name (${input.person.name.split(/\s+/)[0]}). Write the message now.`,
+      "In sources, list the numbers of the signals the message mentions or relies on (the post, launch, repo or page it refers to), or [] if none.",
     ].join("\n"),
   });
   let body = object.body.trim().slice(0, 3000);
   if (step.channel === "linkedin_invite") body = fitNote(body, input.settings.inviteNoteLimit);
   const subject = step.channel === "email" && firstEmail ? clip(object.subject, 120) || null : null;
-  return { subject, body };
+  return { subject, body, sources: pickSources(object.sources, input.signals) };
 }
 
 // LinkedIn rejects a note over its limit. Keep the whole sentences that fit,
