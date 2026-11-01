@@ -532,7 +532,8 @@ export function postsFromActivity(data: unknown, now: Date): LinkedinPost[] {
   const seen = new Set<string>();
   return parseEach((data as { posts?: unknown } | null)?.posts, activityRow)
     .flatMap((row) => {
-      const text = row.text.replace(/\s+/g, " ").trim();
+      // A repost's header buttons ("Connect", "Follow") can lead the text.
+      const text = row.text.replace(/\s+/g, " ").trim().replace(/^(?:(?:\+ ?)?follow|following|connect)\s+/i, "");
       if (!text) return [];
       const id = ACTIVITY_ID.exec(row.urn ?? "")?.[1] ?? ACTIVITY_ID.exec(row.url ?? "")?.[1] ?? null;
       // A post without a date can't be told apart from one from 2019.

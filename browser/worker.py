@@ -256,7 +256,25 @@ READ_ACTIVITY_JS = r"""
 (async () => {
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const flat = (value) => (value || "").replace(/\s+/g, " ").trim();
-  const items = () => [...document.querySelectorAll('[data-urn^="urn:li:activity:"]')];
+  // LinkedIn's markup no longer puts the URN on the post; each post's links
+  // do (/feed/update/urn:li:activity:<id>/). A post is the largest element
+  // whose activity links all name the same activity.
+  const ACT = /urn:li:activity:(\d{10,25})/;
+  const idOf = (el) => el.getAttribute("href")?.match(ACT)?.[1];
+  const links = () => [...document.querySelectorAll('main a[href*="urn:li:activity:"]')].filter(idOf);
+  const items = () => {
+    const posts = new Map();
+    for (const link of links()) {
+      const id = idOf(link);
+      if (posts.has(id)) continue;
+      let box = link;
+      while (box.parentElement && box.parentElement.tagName !== "MAIN" && [...box.parentElement.querySelectorAll('a[href*="urn:li:activity:"]')].every((other) => !idOf(other) || idOf(other) === id)) {
+        box = box.parentElement;
+      }
+      posts.set(id, box);
+    }
+    return [...posts.entries()];
+  };
   const empty = () => /hasn[’']t posted|no posts yet|nothing to see for now/i.test(document.body?.innerText || "");
   for (let i = 0; i < 24 && !items().length && !empty(); i++) await sleep(500);
   // Two short scrolls load a few more posts; five is all the app keeps.
@@ -265,27 +283,45 @@ READ_ACTIVITY_JS = r"""
     await sleep(1200);
   }
   const found = items();
-  if (!found.length) return empty() ? { loaded: 0, output: { posts: [] }, classes: [] } : { loaded: -1, output: null, classes: [] };
+  if (!found.length) {
+    if (empty()) return { loaded: 0, output: { posts: [] }, classes: [] };
+    // Which attributes mention an activity at all (names only, never text).
+    const seen = new Set();
+    for (const el of document.querySelectorAll("main *")) {
+      for (const attr of el.attributes) if (attr.value.includes("urn:li:activity:")) seen.add(`${el.tagName.toLowerCase()}[${attr.name}]`);
+    }
+    return { loaded: -1, output: null, classes: [...seen].slice(0, 40) };
+  }
+  // Class names are generated now, so a post is read by its visible layout:
+  // who posted, then "1mo •", then the body, then the Like/Comment buttons.
+  const AGE = /^(\d{1,2}\s?(?:mo|yr|y|w|d|h|m|s))\b[^a-z]*•/i;
+  const STOP = /^(like|comment|repost|send|follow|\+? ?follow|\d[\d,.]*\s*(reactions?|comments?|reposts?)\b)/i;
+  const SKIP = /^(…\s*more|see more|show translation|edited|visible to anyone.*|•|connect|(\+ ?)?follow|following)$/i;
+  const lineShape = (lines) => lines.slice(0, 30).map((line) => `${line.length}${AGE.test(line) ? "A" : ""}${STOP.test(line) ? "S" : ""}`).join(",");
   const posts = [];
-  const seen = new Set();
-  for (const item of found) {
-    const urn = item.getAttribute("data-urn");
-    if (seen.has(urn)) continue;
-    seen.add(urn);
-    const header = flat(item.querySelector(".update-components-header, .feed-shared-header")?.textContent);
+  const shapes = [];
+  for (const [id, box] of found) {
+    const lines = (box.innerText || "").split("\n").map(flat).filter(Boolean);
+    const top = lines.slice(0, 4).join(" ");
     // Reactions and comments on other people's posts aren't theirs to cite.
-    if (/commented on|likes this|loves this|celebrates this|supports this|finds this/i.test(header)) continue;
-    const text = flat(item.querySelector(".update-components-text, .feed-shared-update-v2__description, .feed-shared-inline-show-more-text")?.textContent);
-    const when = flat(item.querySelector(".update-components-actor__sub-description, .feed-shared-actor__sub-description")?.textContent).split("•")[0].trim();
-    posts.push({ urn, text: text.slice(0, 1000), when: when.slice(0, 60), repost: /reposted/i.test(header) });
+    if (/commented on|likes this|loves this|celebrates this|supports this|finds this|replied to/i.test(top)) continue;
+    // A repost shows the original author's header too: the body follows the last age line before the buttons.
+    const stopAt = lines.findIndex((line, index) => index > 0 && STOP.test(line));
+    const head = stopAt > 0 ? lines.slice(0, stopAt) : lines;
+    const ageAt = head.map((line) => AGE.test(line)).lastIndexOf(true);
+    let body = ageAt >= 0 ? head.slice(ageAt + 1).filter((line) => !SKIP.test(line)) : [];
+    if (!body.join("").length) body = [...head].sort((a, b) => b.length - a.length).slice(0, 1).filter((line) => line.length >= 60);
+    const text = flat(body.join(" "));
+    const when = ageAt >= 0 ? head[ageAt].match(AGE)[1] : "";
+    posts.push({ urn: `urn:li:activity:${id}`, text: text.length >= 20 ? text.slice(0, 1000) : "", when: when.slice(0, 60), repost: /reposted this/i.test(top) });
+    shapes.push(lineShape(lines));
     if (posts.length >= 5) break;
   }
   const withText = posts.filter((post) => post.text);
   const trusted = withText.length > 0 && withText.length >= Math.ceil(posts.length * 0.6);
-  // When the read fails, the class names in one post (never its text) show
-  // what LinkedIn's markup changed to.
-  const classes = trusted ? [] : [...new Set([...found[0].querySelectorAll("[class]")].flatMap((el) => [...el.classList]))].slice(0, 120);
-  return { loaded: found.length, output: trusted ? { posts: withText } : null, classes };
+  // When the read fails, each post's line layout (lengths and markers, never
+  // its text) shows how LinkedIn's page changed.
+  return { loaded: found.length, output: trusted ? { posts: withText } : null, classes: trusted ? [] : shapes };
 })()
 """
 PROFILE_URL = re.compile(r"^https://www\.linkedin\.com/in/([A-Za-z0-9_%-]{1,100})/?$")
@@ -549,7 +585,8 @@ async def get_run(request: Request) -> JSONResponse:
     run = load_run(request.path_params["run_id"])
     if not run:
         return JSONResponse({"error": "Not found"}, status_code=404)
-    return JSONResponse({k: run.get(k) for k in ("id", "status", "output", "error", "steps", "createdAt", "startedAt", "finishedAt")})
+    # prepared: how a page script went (counts, read or not, class/attribute names; never page text).
+    return JSONResponse({k: run.get(k) for k in ("id", "status", "output", "error", "steps", "prepared", "createdAt", "startedAt", "finishedAt")})
 
 
 # ── Sign-in view ──────────────────────────────────────────────────────────────

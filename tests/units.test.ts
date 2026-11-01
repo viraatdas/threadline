@@ -341,7 +341,7 @@ describe("LinkedIn activity parsing", () => {
       {
         posts: [
           { urn: `urn:li:activity:${cache}`, text: "  Shipped our\n new build cache ", when: "2w" },
-          { text: "Agents need real Macs", when: "3d • Edited", repost: true, url: `https://www.linkedin.com/posts/ada_agents-activity-${repost}-AbCd` },
+          { text: "Connect Agents need real Macs", when: "3d • Edited", repost: true, url: `https://www.linkedin.com/posts/ada_agents-activity-${repost}-AbCd` },
           { text: "Hiring an iOS lead", when: "5d", url: "javascript:alert(1)" },
           { text: "No date here" },
           { text: "From last spring", when: "6mo" },
