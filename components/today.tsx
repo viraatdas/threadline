@@ -126,7 +126,7 @@ function xDestination(person: Row["person"], body: string): string | null {
 }
 
 function DraftCard({ row }: { row: Row }) {
-  const { message, person, company, campaign } = row;
+  const { message, person, company, campaign, project } = row;
   const [subject, setSubject] = useState(message.subject ?? "");
   const [body, setBody] = useState(message.body);
   const [sources, setSources] = useState(() => readSources(message.metadata));
@@ -229,6 +229,7 @@ function DraftCard({ row }: { row: Row }) {
         <div className="text-right text-[12px] text-ink-muted">
           <p className="font-medium text-ink">{CHANNEL_LABELS[message.channel]}</p>
           <p>
+            {project ? `${project.name} · ` : ""}
             {campaign ? `${campaign.name} · step ${(message.step ?? 0) + 1}/${stepCount}` : "one-off"}
           </p>
         </div>

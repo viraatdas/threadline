@@ -87,8 +87,8 @@ describe("persona stakeholders", () => {
   it("counts the titles the owner named for a persona like the ones research names", async () => {
     const { rankInputFor } = await import("@/lib/rank");
     const person = { title: "Head of Platform", email: "p@acme.dev", emailStatus: "found", linkedinUrl: null, twitterUrl: null, metadata: {} } as const;
-    const company = { name: "Acme", score: 80, hook: null, fitSummary: null, metadata: {} };
-    expect(rankPerson(rankInputFor(person, company)).reasons[0]).toBe("Head of Platform: owns the build pain and can bring it to a decider");
-    expect(rankPerson(rankInputFor(person, company, ["Head of Platform"])).reasons[0]).toBe("Head of Platform: a title research says buys here");
+    const fit = { score: 80, hook: null, fitSummary: null, targetTitles: [], personaTitles: [] };
+    expect(rankPerson(rankInputFor(person, { name: "Acme" }, fit)).reasons[0]).toBe("Head of Platform: owns the build pain and can bring it to a decider");
+    expect(rankPerson(rankInputFor(person, { name: "Acme" }, { ...fit, personaTitles: ["Head of Platform"] })).reasons[0]).toBe("Head of Platform: a title research says buys here");
   });
 });

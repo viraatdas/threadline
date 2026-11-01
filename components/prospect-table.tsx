@@ -14,6 +14,7 @@ import {
   researchAction,
   setCompanyStatusAction,
 } from "@/app/(app)/actions";
+import { ProjectChips } from "@/components/people";
 import { Button, Empty, Score, Select, Status, cn } from "@/components/ui";
 import { describeFunding, PIPELINE_LABELS, PROSPECT_SORTS, PROSPECT_VIEWS, type CompanyPipeline } from "@/lib/domain";
 import type { ProspectRow } from "@/lib/queries";
@@ -91,6 +92,7 @@ export function ProspectTable({
   showCategory,
   apollo,
   empty,
+  projectId = null,
 }: {
   rows: ProspectRow[];
   view: string;
@@ -100,6 +102,8 @@ export function ProspectTable({
   showCategory?: boolean;
   apollo: boolean;
   empty: ReactNode;
+  // The project in view; companies also in other projects say so.
+  projectId?: string | null;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -260,6 +264,7 @@ export function ProspectTable({
                         {row.category.name}
                       </Link>
                     ) : null}
+                    <ProjectChips projects={row.fits} projectId={projectId} />
                     {row.fitSummary ? (
                       <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ink-muted">{row.fitSummary}</p>
                     ) : row.topSignal ? (

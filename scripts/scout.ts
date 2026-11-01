@@ -10,8 +10,8 @@
 //   pnpm scout github                     GitHub Actions macOS/Xcode workflows
 //   pnpm scout hn                         Hacker News pain-point launches
 //   pnpm scout x ["q1, q2"]               X posts about Mac CI / Mac minis via `bird`
-//   add --dry to print instead of import, --category "Name" to file new
-//   companies under that category
+//   add --dry to print instead of import, --category "Name" to file them
+//   under that persona, --project "Name" to file them in that project
 //
 // Env (.env.local): OUTBOUND_URL (default https://threadline.viraat.dev), IMPORT_TOKEN.
 import { execFileSync } from "node:child_process";
@@ -31,7 +31,12 @@ const argv = process.argv.slice(2);
 const categoryAt = argv.indexOf("--category");
 const category = categoryAt >= 0 ? argv[categoryAt + 1] : undefined;
 if (categoryAt >= 0 && !category) throw new Error('--category needs a name, e.g. --category "iOS teams"');
-const args = argv.filter((arg, index) => arg !== "--dry" && (categoryAt < 0 || (index !== categoryAt && index !== categoryAt + 1)));
+const projectAt = argv.indexOf("--project");
+const project = projectAt >= 0 ? argv[projectAt + 1] : undefined;
+if (projectAt >= 0 && !project) throw new Error('--project needs a name, e.g. --project "Libra"');
+// Each flag and the value after it.
+const flagged = new Set([categoryAt, projectAt].filter((at) => at >= 0).flatMap((at) => [at, at + 1]));
+const args = argv.filter((arg, index) => arg !== "--dry" && !flagged.has(index));
 const dry = argv.includes("--dry");
 const [command, ...rest] = args;
 
@@ -99,7 +104,7 @@ async function find(): Promise<FindResult> {
       return mergeResults(results);
     }
     default:
-      throw new Error('Usage: pnpm scout <yc|yc-json|ycdir|github|hn|x> [args] [--dry] [--category "Name"]');
+      throw new Error('Usage: pnpm scout <yc|yc-json|ycdir|github|hn|x> [args] [--dry] [--category "Name"] [--project "Name"]');
   }
 }
 
@@ -117,7 +122,8 @@ async function main() {
   const url = (process.env.OUTBOUND_URL ?? "https://threadline.viraat.dev").replace(/\/$/, "");
   const token = process.env.IMPORT_TOKEN;
   if (!token) throw new Error("Set IMPORT_TOKEN in .env.local (the same value as the deployment's IMPORT_TOKEN).");
-  const response = await fetch(`${url}/api/import${category ? `?${new URLSearchParams({ category })}` : ""}`, {
+  const query = new URLSearchParams({ ...(category ? { category } : {}), ...(project ? { project } : {}) }).toString();
+  const response = await fetch(`${url}/api/import${query ? `?${query}` : ""}`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify(result),

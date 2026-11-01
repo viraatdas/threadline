@@ -2,8 +2,10 @@ import Link from "next/link";
 import { LogOut, Search } from "lucide-react";
 
 import { BrandMark } from "@/components/shell/brand-mark";
+import { ProjectSwitcher, type ProjectChoice } from "@/components/shell/project-switcher";
 
 interface TopbarProps {
+  project: ProjectChoice;
   ownerEmail: string;
   ownerName?: string | null | undefined;
 }
@@ -12,11 +14,12 @@ function ownerInitial(name: string | null | undefined, email: string) {
   return (name?.trim().at(0) ?? email.at(0) ?? "T").toUpperCase();
 }
 
-export function Topbar({ ownerEmail, ownerName }: TopbarProps) {
+export function Topbar({ project, ownerEmail, ownerName }: TopbarProps) {
   return (
     <header className="flex h-16 shrink-0 items-center justify-between border-b border-line bg-background px-4 sm:px-6 lg:px-8">
-      <div className="lg:hidden">
-        <BrandMark />
+      <div className="flex items-center gap-3 lg:hidden">
+        <BrandMark project={project.projects.find((row) => row.id === project.current)?.name} />
+        {project.projects.length > 1 ? <ProjectSwitcher {...project} className="h-8 w-auto max-w-36 text-[13px]" /> : null}
       </div>
 
       <form action="/prospects" className="hidden w-full max-w-[380px] lg:block" role="search">

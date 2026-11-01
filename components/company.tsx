@@ -11,6 +11,7 @@ import {
   deletePersonAction,
   enrichCompaniesAction,
   enrollAction,
+  fileInProjectAction,
   findPeopleAction,
   includeAnywayAction,
   moveToCategoryAction,
@@ -40,25 +41,32 @@ export function CompanyView({
   data,
   campaigns,
   categories,
+  projects,
+  projectId,
   apollo,
 }: {
   data: CompanyData;
   campaigns: { id: string; name: string }[];
-  categories: { id: string; name: string }[];
+  categories: { id: string; name: string; projectId: string | null }[];
+  projects: { id: string; name: string }[];
+  // The project in view (null = all).
+  projectId: string | null;
   apollo: boolean;
 }) {
-  const { company } = data;
+  const { company, fit, fits } = data;
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const metadata = company.metadata as {
-    targetTitles?: string[];
     fundingEvents?: { date?: string; type?: string; amount?: number; investors?: string }[];
     revenue?: string;
     headcountGrowth12m?: number;
     apolloUnknown?: boolean;
   };
   const funding = describeFunding(company);
-  const category = categories.find((option) => option.id === company.categoryId);
+  const category = fit?.persona ?? null;
+  // Not filed in the project in view: it can be added there.
+  const missingHere = projectId && !fit ? projects.find((project) => project.id === projectId) : null;
+  const personas = categories.filter((option) => option.projectId === fit?.projectId);
 
   const act = <T,>(work: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, onDone?: (data: T) => void) =>
     startTransition(async () => {
@@ -85,8 +93,8 @@ export function CompanyView({
                 ← {category.name}
               </Link>
             ) : (
-              <Link href="/prospects?category=none" className="hover:text-ink">
-                ← No persona
+              <Link href="/prospects" className="hover:text-ink">
+                ← Prospects
               </Link>
             )}
           </p>
@@ -106,12 +114,23 @@ export function CompanyView({
           {company.description ? <p className="mt-3 text-[14px] leading-6 text-ink-muted">{company.description}</p> : null}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-          <Button disabled={pending} onClick={() => act(() => researchAction([company.id]), () => toast.success("Researched"))}>
-            <Sparkles className="size-3.5" aria-hidden="true" />
-            {company.researchedAt ? "Re-research" : "Research"}
-          </Button>
+          {missingHere ? (
+            <Button
+              variant="primary"
+              disabled={pending}
+              onClick={() => act(() => fileInProjectAction(company.id, missingHere.id, true), () => toast.success(`Added to ${missingHere.name} and researched`))}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              {pending ? "Working…" : `Add to ${missingHere.name}`}
+            </Button>
+          ) : (
+            <Button disabled={pending} onClick={() => act(() => researchAction([company.id]), () => toast.success("Researched"))}>
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              {fit?.researchedAt ? "Re-research" : "Research"}
+            </Button>
+          )}
           <Button
-            variant="primary"
+            variant={missingHere ? "secondary" : "primary"}
             disabled={pending}
             onClick={() =>
               act(
@@ -126,17 +145,19 @@ export function CompanyView({
             <Search className="size-3.5" aria-hidden="true" />
             {pending ? "Working…" : "Find people"}
           </Button>
-          <Button
-            variant="ghost"
-            disabled={pending}
-            onClick={() => act(() => setCompanyStatusAction([company.id], company.status === "archived" ? "new" : "archived"))}
-          >
-            {company.status === "archived" ? "Restore" : "Archive"}
-          </Button>
-          {categories.length ? (
+          {fit ? (
+            <Button
+              variant="ghost"
+              disabled={pending}
+              onClick={() => act(() => setCompanyStatusAction([company.id], fit.status === "archived" ? "new" : "archived"))}
+            >
+              {fit.status === "archived" ? "Restore" : "Archive"}
+            </Button>
+          ) : null}
+          {fit && personas.length ? (
             <Select
               aria-label="Persona"
-              value={company.categoryId ?? ""}
+              value={fit.categoryId ?? ""}
               disabled={pending}
               onChange={(event) =>
                 act(() => moveToCategoryAction([company.id], event.target.value || null), () => toast.success("Moved"))
@@ -144,7 +165,7 @@ export function CompanyView({
               className="h-9 w-auto text-[13px]"
             >
               <option value="">No persona</option>
-              {categories.map((option) => (
+              {personas.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.name}
                 </option>
@@ -154,28 +175,41 @@ export function CompanyView({
         </div>
       </div>
 
-      <Section title="Fit" description={company.researchedAt ? `Researched ${relativeTime(company.researchedAt)}` : "Not researched yet — Research reads their site and signals and scores them against your pitch."}>
-        {company.researchedAt ? (
+      <Section
+        title={fit && projects.length > 1 ? `Fit for ${fit.project.name}` : "Fit"}
+        description={
+          missingHere
+            ? `Not in ${missingHere.name} yet. Adding it researches it against ${missingHere.name}'s pitch.`
+            : fit?.researchedAt
+              ? `Researched ${relativeTime(fit.researchedAt)}`
+              : "Not researched yet — Research reads their site and signals and scores them against your pitch."
+        }
+      >
+        {fit?.researchedAt ? (
           <div className="grid gap-4 sm:grid-cols-[80px_1fr]">
             <div className="text-[28px] leading-none">
-              <Score value={company.score} />
+              <Score value={fit.score} />
             </div>
             <div className="space-y-2 text-[14px] leading-6">
-              <p>{company.fitSummary}</p>
-              {company.hook ? (
+              <p>{fit.fitSummary}</p>
+              {fit.hook ? (
                 <p className="text-ink-muted">
-                  <span className="font-medium text-ink">Hook:</span> {company.hook}
+                  <span className="font-medium text-ink">Hook:</span> {fit.hook}
                 </p>
               ) : null}
-              {metadata.targetTitles?.length ? (
+              {fit.targetTitles.length ? (
                 <p className="text-[13px] text-ink-muted">
-                  <span className="font-medium text-ink">Contact:</span> {metadata.targetTitles.join(", ")}
+                  <span className="font-medium text-ink">Contact:</span> {fit.targetTitles.join(", ")}
                 </p>
               ) : null}
             </div>
           </div>
         ) : null}
       </Section>
+
+      {projects.length > 1 ? (
+        <ProjectFits companyId={company.id} fits={fits} projects={projects} pending={pending} act={act} />
+      ) : null}
 
       <Section
         title="Company"
@@ -539,5 +573,70 @@ function AddPerson({ companyId }: { companyId: string }) {
         Add
       </Button>
     </form>
+  );
+}
+
+// One company, every project it's filed in: the same record and the same
+// people, scored separately against each project's pitch.
+function ProjectFits({
+  companyId,
+  fits,
+  projects,
+  pending,
+  act,
+}: {
+  companyId: string;
+  fits: CompanyData["fits"];
+  projects: { id: string; name: string }[];
+  pending: boolean;
+  act: <T>(work: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, onDone?: (data: T) => void) => void;
+}) {
+  const elsewhere = projects.filter((project) => !fits.some((fit) => fit.projectId === project.id));
+  return (
+    <Section title="Projects" description="The same company and people in each project, scored against that project's pitch. Messages from any project show below.">
+      <ul className="divide-y divide-line border-y border-line text-[13px]">
+        {fits.map((fit) => (
+          <li key={fit.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="font-medium text-ink">{fit.project.name}</span>
+              {fit.researchedAt ? <Score value={fit.score} /> : <span className="text-ink-faint">not researched</span>}
+              <span className="text-ink-muted">· {fit.persona?.name ?? "No persona"}</span>
+              {fit.status === "archived" ? <Status tone="neutral">archived</Status> : null}
+            </span>
+            <span className="flex gap-2">
+              <Button size="sm" variant="ghost" disabled={pending} onClick={() => act(() => fileInProjectAction(companyId, fit.projectId, true), () => toast.success(`Researched for ${fit.project.name}`))}>
+                {fit.researchedAt ? "Re-research" : "Research"}
+              </Button>
+              {fits.length > 1 ? (
+                <Button size="sm" variant="ghost" disabled={pending} onClick={() => act(() => fileInProjectAction(companyId, fit.projectId, false), () => toast.success(`Removed from ${fit.project.name}`))}>
+                  Remove
+                </Button>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {elsewhere.length ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Select
+            aria-label="Add to project"
+            value=""
+            disabled={pending}
+            onChange={(event) => {
+              const project = elsewhere.find((row) => row.id === event.target.value);
+              if (project) act(() => fileInProjectAction(companyId, project.id, true), () => toast.success(`Added to ${project.name} and researched`));
+            }}
+            className="h-8 w-auto text-[13px]"
+          >
+            <option value="">Add to project…</option>
+            {elsewhere.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : null}
+    </Section>
   );
 }

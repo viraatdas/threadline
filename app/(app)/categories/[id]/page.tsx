@@ -17,14 +17,15 @@ export default async function CategoryPage({
   const { id } = await params;
   if (!z.string().uuid().safeParse(id).success) notFound();
   const { q = "", view = "all", sort = "fit" } = await searchParams;
-  const [category, rows, campaigns, categories, sources] = await Promise.all([
-    loadCategory(id),
-    loadProspects({ q, view, sort, categoryId: id }),
-    loadCampaignOptions(),
-    loadCategoryOptions(),
+  const category = await loadCategory(id);
+  if (!category) notFound();
+  // A persona is one project's, so its page shows that project's view.
+  const [rows, campaigns, categories, sources] = await Promise.all([
+    loadProspects({ projectId: category.projectId, q, view, sort, categoryId: id }),
+    loadCampaignOptions(category.projectId),
+    loadCategoryOptions(category.projectId),
     sourceAvailability(),
   ]);
-  if (!category) notFound();
   return (
     <CategoryView category={category} rows={rows} view={view} sort={sort} q={q} campaigns={campaigns} categories={categories} apollo={sources.apollo} />
   );

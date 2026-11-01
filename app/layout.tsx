@@ -5,6 +5,7 @@ import "@/app/globals.css";
 
 import { AppShell } from "@/components/shell";
 import { requireOwner } from "@/lib/auth";
+import { currentProject } from "@/lib/current-project";
 
 export const metadata: Metadata = {
   title: {
@@ -28,10 +29,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     throw new Error("Owner session is missing an email address.");
   }
 
+  const project = await currentProject();
+
   return (
     <html lang="en">
       <body>
-        <AppShell ownerEmail={ownerEmail} ownerName={session.user?.name}>
+        <AppShell project={{ current: project.id, projects: project.projects }} ownerEmail={ownerEmail} ownerName={session.user?.name}>
           {children}
         </AppShell>
       </body>

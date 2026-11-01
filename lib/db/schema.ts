@@ -99,7 +99,6 @@ export const companies = pgTable(
     githubLogin: text("github_login"),
     ycSlug: text("yc_slug"),
     ycBatch: text("yc_batch"),
-    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
     // Firmographics from Apollo's organization lookup (enrichedAt).
     engineers: integer("engineers"),
     fundingStage: text("funding_stage"),
@@ -109,12 +108,6 @@ export const companies = pgTable(
     industry: text("industry"),
     enrichedAt: timestamp("enriched_at", { withTimezone: true }),
     source: text("source").notNull(),
-    status: text("status").$type<CompanyStatus>().default("new").notNull(),
-    // 0–100 fit for Offstage, set by research; null until researched.
-    score: integer("score"),
-    fitSummary: text("fit_summary"),
-    hook: text("hook"),
-    researchedAt: timestamp("researched_at", { withTimezone: true }),
     metadata: jsonb("metadata").$type<JsonObject>().default(sql`'{}'::jsonb`).notNull(),
     ...timestamps,
   },
@@ -122,8 +115,39 @@ export const companies = pgTable(
     uniqueIndex("companies_domain_uidx").on(table.domain),
     uniqueIndex("companies_github_uidx").on(table.githubLogin),
     uniqueIndex("companies_yc_uidx").on(table.ycSlug),
-    index("companies_status_score_idx").on(table.status, table.score),
-    index("companies_category_idx").on(table.categoryId),
+  ],
+);
+
+// A company as a prospect for one project. A company (with its people,
+// signals and firmographics) is one shared record; each project it's filed
+// in has a fit here: the persona, whether it's archived there, and research's
+// verdict against that project's pitch.
+export const fits = pgTable(
+  "fits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
+    status: text("status").$type<CompanyStatus>().default("new").notNull(),
+    // 0–100 fit for this project, set by research; null until researched.
+    score: integer("score"),
+    fitSummary: text("fit_summary"),
+    hook: text("hook"),
+    // The job titles research says buy this project here.
+    targetTitles: jsonb("target_titles").$type<string[]>().default([]).notNull(),
+    researchedAt: timestamp("researched_at", { withTimezone: true }),
+    metadata: jsonb("metadata").$type<JsonObject>().default(sql`'{}'::jsonb`).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("fits_company_project_uidx").on(table.companyId, table.projectId),
+    index("fits_project_score_idx").on(table.projectId, table.score),
+    index("fits_category_idx").on(table.categoryId),
   ],
 );
 
@@ -222,6 +246,7 @@ export const messages = pgTable(
 
 export type Connection = typeof connections.$inferSelect;
 export type Company = typeof companies.$inferSelect;
+export type Fit = typeof fits.$inferSelect;
 export type NewCompany = typeof companies.$inferInsert;
 export type Person = typeof people.$inferSelect;
 export type NewPerson = typeof people.$inferInsert;

@@ -69,6 +69,7 @@ export function CategoryView({
         categories={categories}
         defaultCampaignId={category.campaign?.id}
         apollo={apollo}
+        projectId={category.projectId}
         empty={
           view === "all" ? (
             <>

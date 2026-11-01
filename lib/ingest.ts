@@ -1,10 +1,11 @@
 import "server-only";
 
-import { and, eq, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { getDatabase } from "@/lib/db/client";
-import { companies, people, signals, type Company } from "@/lib/db/schema";
+import { categories, companies, people, projects, signals, type Company } from "@/lib/db/schema";
+import { fileCompanies } from "@/lib/fits";
 import { SIGNAL_KINDS, type FindResult, type FoundCompany, type FoundPerson } from "@/lib/sources/types";
 
 const optionalText = (max: number) =>
@@ -77,8 +78,15 @@ export interface IngestSummary {
   companyIds: string[];
 }
 
-// categoryId files new companies (and ones not yet in a category) under it.
-export async function ingest(result: FindResult, options: { categoryId?: string | null } = {}): Promise<IngestSummary> {
+// A company already on file is the same record whichever project finds it.
+// Naming a persona (or just a project) files what was found there: a company
+// new to that project gets a fit for it, and one already filed there keeps
+// its persona unless it had none. Without either, nothing is filed (internal
+// refreshes of companies already on file).
+export async function ingest(
+  result: FindResult,
+  options: { categoryId?: string | null; projectId?: string | null } = {},
+): Promise<IngestSummary> {
   const summary: IngestSummary = {
     companies: 0,
     newCompanies: 0,
@@ -88,7 +96,7 @@ export async function ingest(result: FindResult, options: { categoryId?: string 
     companyIds: [],
   };
   for (const found of result.companies) {
-    const { company, created } = await upsertCompany(found, result.source, options.categoryId ?? null);
+    const { company, created } = await upsertCompany(found, result.source);
     summary.companies += 1;
     summary.companyIds.push(company.id);
     if (created) summary.newCompanies += 1;
@@ -99,10 +107,20 @@ export async function ingest(result: FindResult, options: { categoryId?: string 
       if (added) summary.newPeople += 1;
     }
   }
+  const projectId = options.categoryId ? await projectOf(options.categoryId) : (options.projectId ?? null);
+  if (projectId) await fileCompanies(summary.companyIds, projectId, { categoryId: options.categoryId ?? null });
   return summary;
 }
 
-async function upsertCompany(found: FoundCompany, source: string, categoryId: string | null): Promise<{ company: Company; created: boolean }> {
+async function projectOf(categoryId: string) {
+  const [category] = await getDatabase().select({ projectId: categories.projectId }).from(categories).where(eq(categories.id, categoryId)).limit(1);
+  if (!category) throw new Error("That persona no longer exists.");
+  if (category.projectId) return category.projectId;
+  const [first] = await getDatabase().select({ id: projects.id }).from(projects).orderBy(asc(projects.createdAt)).limit(1);
+  return first?.id ?? null;
+}
+
+async function upsertCompany(found: FoundCompany, source: string): Promise<{ company: Company; created: boolean }> {
   const database = getDatabase();
   const identities: SQL[] = [];
   if (found.domain) identities.push(eq(companies.domain, found.domain));
@@ -126,7 +144,6 @@ async function upsertCompany(found: FoundCompany, source: string, categoryId: st
         githubLogin: found.githubLogin ?? null,
         ycSlug: found.ycSlug ?? null,
         ycBatch: found.ycBatch ?? null,
-        categoryId,
         source,
       })
       .returning();
@@ -149,7 +166,6 @@ async function upsertCompany(found: FoundCompany, source: string, categoryId: st
       githubLogin: existing.githubLogin ?? claimed("githubLogin", found.githubLogin),
       ycSlug: existing.ycSlug ?? claimed("ycSlug", found.ycSlug),
       ycBatch: existing.ycBatch ?? found.ycBatch ?? null,
-      categoryId: existing.categoryId ?? categoryId,
       updatedAt: new Date(),
     })
     .where(eq(companies.id, existing.id))

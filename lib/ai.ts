@@ -138,7 +138,8 @@ export async function draftStep(input: {
   campaign: { name: string; angle: string; steps: CampaignStep[] };
   stepIndex: number;
   person: Pick<Person, "name" | "title" | "location">;
-  company: Pick<Company, "name" | "domain" | "description" | "fitSummary" | "hook"> | null;
+  // With its fit for the campaign's project: why it fits and the best hook.
+  company: (Pick<Company, "name" | "domain" | "description"> & { fitSummary: string | null; hook: string | null }) | null;
   signals: SignalLine[];
   history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[];
   // How the owner already knows them (describeInTouch), when they do.

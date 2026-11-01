@@ -4,16 +4,24 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { BrandMark } from "@/components/shell/brand-mark";
+import { ProjectSwitcher, type ProjectChoice } from "@/components/shell/project-switcher";
 import { isActive, navigation } from "@/components/shell/nav";
 
-export function Sidebar() {
+export function Sidebar({ project }: { project: ProjectChoice }) {
   const pathname = usePathname() ?? "/";
 
   return (
     <aside className="hidden min-h-screen w-[220px] shrink-0 border-r border-line bg-surface-subtle px-3 py-4 lg:flex lg:flex-col">
-      <div className="px-2 pb-7">
-        <BrandMark />
+      <div className="px-2 pb-4">
+        <BrandMark project={project.projects.find((row) => row.id === project.current)?.name} />
       </div>
+      {project.projects.length > 1 ? (
+        <div className="px-1 pb-5">
+          <ProjectSwitcher {...project} className="h-8 w-full bg-white text-[13px]" />
+        </div>
+      ) : (
+        <div className="pb-3" />
+      )}
       <nav aria-label="Primary navigation" className="space-y-0.5">
         {navigation.map(({ label, href, icon: Icon }) => {
           const active = isActive(pathname, href);

@@ -17,6 +17,7 @@ const VIEWS = [
   { key: "active", label: "In sequence" },
   { key: "replied", label: "Replied" },
   { key: "held", label: "Already in touch" },
+  { key: "shared", label: "In several projects" },
   { key: "closed", label: "Closed" },
   { key: "all", label: "All" },
 ] as const;
@@ -29,12 +30,16 @@ export function People({
   campaigns,
   apollo,
   lastFill,
+  projectId,
+  multiProject,
 }: {
   data: PeopleData;
   q: string;
   campaigns: { id: string; name: string }[];
   apollo: boolean;
   lastFill: { at: string; sourced: number; researched: number; enriched?: number; peopleFound: number; emails: number } | null;
+  projectId: string | null;
+  multiProject: boolean;
 }) {
   return (
     <div>
@@ -60,7 +65,7 @@ export function People({
 
       <div className="flex flex-wrap items-center justify-between gap-3 py-4">
         <nav aria-label="People views" className="flex flex-wrap gap-1">
-          {VIEWS.map((item) => (
+          {VIEWS.filter((item) => item.key !== "shared" || multiProject).map((item) => (
             <Link
               key={item.key}
               href={`/people?view=${item.key}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
@@ -90,6 +95,7 @@ export function People({
         rows={data.rows}
         campaigns={campaigns}
         apollo={apollo}
+        projectId={projectId}
         empty={
           data.view === "best" ? (
             <>
@@ -119,12 +125,15 @@ export function PeopleTable({
   apollo,
   empty,
   defaultCampaignId,
+  projectId = null,
 }: {
   rows: PersonRow[];
   campaigns: { id: string; name: string }[];
   apollo: boolean;
   empty: React.ReactNode;
   defaultCampaignId?: string;
+  // The project in view; people also in other projects say so. null = all.
+  projectId?: string | null;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -240,6 +249,7 @@ export function PeopleTable({
                       </>
                     ) : null}
                   </p>
+                  <ProjectChips projects={row.projects} projectId={projectId} />
                 </td>
                 <td className="max-w-[380px] py-3 pr-4 text-[12px] leading-5 text-ink-muted">
                   <p className="line-clamp-3">{row.rank.reasons.slice(1).join(" · ")}</p>
@@ -270,7 +280,7 @@ export function PeopleTable({
                   {!row.email && !row.linkedinUrl && !row.twitterUrl ? <span className="text-ink-faint">—</span> : null}
                 </td>
                 <td className="py-3 pr-4 text-[12px] text-ink-muted">
-                  <PersonStatus row={row} />
+                  <PersonStatus row={row} projectId={projectId} />
                 </td>
                 <td className="py-3">
                   <Score value={row.rank.score} />
@@ -284,7 +294,23 @@ export function PeopleTable({
   );
 }
 
-function PersonStatus({ row }: { row: PersonRow }) {
+// Other projects this person's company is filed in (every one, with all
+// projects in view), so the same person is never pitched twice unknowingly.
+export function ProjectChips({ projects, projectId }: { projects: { projectId: string; project: string }[]; projectId: string | null }) {
+  const shown = projectId ? projects.filter((row) => row.projectId !== projectId) : projects.length > 1 ? projects : [];
+  if (!shown.length) return null;
+  return (
+    <p className="mt-1 flex flex-wrap gap-1">
+      {shown.map((row) => (
+        <Status key={row.projectId}>{projectId ? `Also in ${row.project}` : row.project}</Status>
+      ))}
+    </p>
+  );
+}
+
+function PersonStatus({ row, projectId }: { row: PersonRow; projectId: string | null }) {
+  // A sequence another project is running, named as such.
+  const elsewhere = row.campaign?.project && (projectId ? row.campaign.projectId !== projectId : row.projects.length > 1) ? `${row.campaign.project}: ` : "";
   const touch = row.inTouch ? (
     <p className="mt-1">
       <Status tone={row.included ? "neutral" : "warning"}>
@@ -296,8 +322,8 @@ function PersonStatus({ row }: { row: PersonRow }) {
   if (row.stage === "active") {
     return (
       <>
-        <Status tone="blue">
-          {row.campaign ? `${row.campaign.name} · step ${row.nextStep + 1}/${row.campaign.steps}` : "In sequence"}
+        <Status tone={elsewhere && projectId ? "warning" : "blue"}>
+          {row.campaign ? `${elsewhere}${row.campaign.name} · step ${row.nextStep + 1}/${row.campaign.steps}` : "In sequence"}
         </Status>
         {row.nextStepAt ? <p className="text-ink-faint">next {relativeTime(row.nextStepAt)}</p> : null}
         {touch}
@@ -312,7 +338,7 @@ function PersonStatus({ row }: { row: PersonRow }) {
   }
   return (
     <>
-      <Status>{row.lastContactedAt ? `Contacted ${relativeTime(row.lastContactedAt)}` : "Not contacted"}</Status>
+      <Status>{row.lastContactedAt ? `Contacted ${elsewhere ? `for ${elsewhere.slice(0, -2)} ` : ""}${relativeTime(row.lastContactedAt)}` : "Not contacted"}</Status>
       {touch}
     </>
   );

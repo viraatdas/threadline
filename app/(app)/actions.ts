@@ -7,7 +7,10 @@ import { z } from "zod";
 import { suggestPersonas } from "@/lib/ai";
 import { assertOwner } from "@/lib/auth";
 import { getDatabase } from "@/lib/db/client";
-import { campaigns, categories, companies, people, projects } from "@/lib/db/schema";
+import { campaigns, categories, fits, people, projects } from "@/lib/db/schema";
+import { cookies } from "next/headers";
+
+import { currentProject, PROJECT_COOKIE } from "@/lib/current-project";
 import { campaignStepSchema, parseTitles, PERSON_STAGES, productSchema, settingsSchema } from "@/lib/domain";
 import {
   enrichCompany,
@@ -24,6 +27,7 @@ import {
   stopSequence,
   type SendOutcome,
 } from "@/lib/engine";
+import { fileCompanies } from "@/lib/fits";
 import { ingest, upsertPerson, type IngestSummary } from "@/lib/ingest";
 import { LinkedinClient, workerConfig } from "@/lib/linkedin";
 import { linkedinLoginInputSchema } from "@/lib/linkedin-login";
@@ -101,7 +105,9 @@ export async function findAction(
         result = parseManualImport(parsed.text);
         break;
     }
-    const summary = await ingest(result, { categoryId: category });
+    // Without a persona, what's found is filed in the project in view.
+    const { id, projects: all } = await currentProject();
+    const summary = await ingest(result, { categoryId: category, projectId: id ?? all[0]?.id ?? null });
     return { ...summary, warnings: result.warnings };
   }, ["/prospects", "/projects", "/projects/[id]", "/categories/[id]", "/find"]);
 }
@@ -111,13 +117,15 @@ export async function findAction(
 export async function researchAction(companyIds: string[]) {
   return run(async () => {
     const ids = uuids.max(15).parse(companyIds);
+    // Against the project in view; with all in view, every project each is in.
+    const { id: projectId } = await currentProject();
     const failures: string[] = [];
     let done = 0;
     // Three at a time keeps a batch of 15 well inside the function budget.
     for (let index = 0; index < ids.length; index += 3) {
       await Promise.all(
         ids.slice(index, index + 3).map((id) =>
-          researchCompanyById(id)
+          researchCompanyById(id, projectId)
             .then(() => {
               done += 1;
             })
@@ -236,22 +244,57 @@ export async function findEmailsAction(personIds: string[]) {
   }, ["/people", "/campaigns/[id]", "/prospects/[id]"]);
 }
 
+// Archiving is per project: a company that's wrong for one product may be
+// right for another. With all projects in view it applies everywhere.
 export async function setCompanyStatusAction(companyIds: string[], status: "new" | "target" | "archived") {
   return run(async () => {
+    const { id: projectId } = await currentProject();
     await getDatabase()
-      .update(companies)
+      .update(fits)
       .set({ status: z.enum(["new", "target", "archived"]).parse(status), updatedAt: new Date() })
-      .where(inArray(companies.id, uuids.parse(companyIds)));
+      .where(and(inArray(fits.companyId, uuids.parse(companyIds)), projectId ? eq(fits.projectId, projectId) : undefined));
   }, COMPANY_PATHS);
 }
 
+// A persona belongs to one project, so this also files the companies in that
+// project. No persona clears it in the project in view.
 export async function moveToCategoryAction(companyIds: string[], categoryId: string | null) {
   return run(async () => {
+    const ids = uuids.parse(companyIds);
+    if (categoryId) {
+      const [category] = await getDatabase().select({ projectId: categories.projectId }).from(categories).where(eq(categories.id, uuid.parse(categoryId))).limit(1);
+      if (!category?.projectId) throw new Error("That persona isn't in a project.");
+      return fileCompanies(ids, category.projectId, { categoryId, move: true });
+    }
+    const { id: projectId } = await currentProject();
     await getDatabase()
-      .update(companies)
-      .set({ categoryId: categoryId ? uuid.parse(categoryId) : null, updatedAt: new Date() })
-      .where(inArray(companies.id, uuids.parse(companyIds)));
+      .update(fits)
+      .set({ categoryId: null, updatedAt: new Date() })
+      .where(and(inArray(fits.companyId, ids), projectId ? eq(fits.projectId, projectId) : undefined));
   }, COMPANY_PATHS);
+}
+
+// Adds a company to another project (under one of its personas, or none) and
+// researches it against that project's pitch; or takes it out of a project.
+export async function fileInProjectAction(companyId: string, projectId: string, file: boolean) {
+  return run(async () => {
+    const company = uuid.parse(companyId);
+    const project = uuid.parse(projectId);
+    if (!file) {
+      await getDatabase().delete(fits).where(and(eq(fits.companyId, company), eq(fits.projectId, project)));
+      return;
+    }
+    await fileCompanies([company], project);
+    await researchCompanyById(company, project);
+  }, [...COMPANY_PATHS, "/people"]);
+}
+
+// The project the sidebar switcher picked ("all" for every project).
+export async function setProjectAction(projectId: string) {
+  return run(async () => {
+    const value = projectId === "all" ? "all" : uuid.parse(projectId);
+    (await cookies()).set(PROJECT_COOKIE, value, { httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 60 * 60 * 24 * 365 });
+  }, ["/"]);
 }
 
 // ── Sequences ───────────────────────────────────────────────────────────────
@@ -268,14 +311,22 @@ export async function enrollAction(personIds: string[], campaignId: string) {
   );
 }
 
-// Enroll holds back people the owner is already in touch with; say who.
-function withHeldBack<T extends { enrolled: number; heldBack: string[] }>(result: ActionResult<T>): ActionResult<T> {
-  if (!result.ok || !result.data.heldBack.length) return result;
-  const { enrolled, heldBack } = result.data;
-  const names = heldBack.length > 3 ? `${heldBack.slice(0, 3).join(", ")} and ${heldBack.length - 3} more` : heldBack.join(", ");
+// Enroll holds back people the owner is already in touch with, and people
+// another project is talking to; say who and why.
+function withHeldBack<T extends { enrolled: number; heldBack: string[]; otherProject?: string[] }>(result: ActionResult<T>): ActionResult<T> {
+  if (!result.ok) return result;
+  const { enrolled, heldBack, otherProject = [] } = result.data;
+  if (!heldBack.length && !otherProject.length) return result;
+  const list = (names: string[]) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
   return {
     ...result,
-    message: `${enrolled ? `Enrolled ${enrolled}. ` : ""}Held back ${names}: you're already in touch. Choose "Include anyway" on their row to enroll them.`,
+    message: [
+      enrolled ? `Enrolled ${enrolled}.` : "",
+      heldBack.length ? `Held back ${list(heldBack)}: you're already in touch. Choose "Include anyway" on their row to enroll them.` : "",
+      otherProject.length ? `Held back ${list(otherProject)}: another project is talking to them.` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 

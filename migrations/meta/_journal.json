@@ -43,6 +43,13 @@
       "when": 1793486225566,
       "tag": "0005_persona_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1793575093241,
+      "tag": "0006_project_fits",
+      "breakpoints": true
     }
   ]
 }

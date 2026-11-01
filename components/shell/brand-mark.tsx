@@ -1,6 +1,6 @@
 import { Send } from "lucide-react";
 
-export function BrandMark() {
+export function BrandMark({ project }: { project?: string | null | undefined }) {
   return (
     <div className="flex items-center gap-2.5" aria-label="Outbound home">
       <span className="grid size-8 place-items-center rounded-[8px] bg-ink text-white">
@@ -8,7 +8,7 @@ export function BrandMark() {
       </span>
       <span className="leading-tight">
         <span className="block text-[15px] font-semibold tracking-[-0.02em] text-ink">Outbound</span>
-        <span className="block text-[11px] text-ink-faint">for Offstage</span>
+        <span className="block text-[11px] text-ink-faint">{project ? `for ${project}` : "all projects"}</span>
       </span>
     </div>
   );

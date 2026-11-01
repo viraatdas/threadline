@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { PGlite } from "@electric-sql/pglite";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
@@ -153,7 +153,7 @@ vi.mock("@/lib/linkedin", async (importOriginal) => {
 });
 
 const { ingest } = await import("@/lib/ingest");
-const { ensureDefaults, productForCompany } = await import("@/lib/seed");
+const { ensureDefaults, loadProducts } = await import("@/lib/seed");
 const engine = await import("@/lib/engine");
 const queries = await import("@/lib/queries");
 const { saveSettings, loadSettings, saveRuntimeState, loadRuntimeState } = await import("@/lib/store");
@@ -202,6 +202,8 @@ const person = async (name: string) => {
   const [row] = await db.select().from(schema.people).where(eq(schema.people.name, name));
   return row!;
 };
+const firstProjectId = async () => (await db.select().from(schema.projects).orderBy(schema.projects.createdAt).limit(1))[0]!.id;
+const fitsOf = async (companyId: string) => db.select().from(schema.fits).where(eq(schema.fits.companyId, companyId));
 const draftsFor = async (personId: string) =>
   db.select().from(schema.messages).where(eq(schema.messages.personId, personId)).orderBy(schema.messages.step);
 
@@ -225,7 +227,7 @@ describe("seed", () => {
     expect(x).toMatchObject({ audience: null, campaignId: null });
 
     // Research and drafts sell the project's product.
-    expect(await productForCompany({ categoryId: x.id })).toMatchObject({ name: "Offstage", pitch: "Macs for agents and CI, per second." });
+    expect((await loadProducts())(x.projectId)).toMatchObject({ name: "Offstage", pitch: "Macs for agents and CI, per second." });
     // The seeded audiences would source on every hourly fill below; these tests add their own.
     await db.update(schema.categories).set({ active: false });
   });
@@ -245,8 +247,9 @@ describe("ingest", () => {
         },
       ],
     };
-    const first = await ingest(found);
-    const again = await ingest(found);
+    const projectId = await firstProjectId();
+    const first = await ingest(found, { projectId });
+    const again = await ingest(found, { projectId });
     expect(first.newCompanies).toBe(1);
     expect(again).toMatchObject({ newCompanies: 0, signals: 0 });
 
@@ -416,11 +419,11 @@ describe("page loaders", () => {
     expect(today.stats.repliesWeek).toBe(1);
     expect(today.replies[0]?.person.name).toBe("Extra Person");
 
-    const prospects = await queries.loadProspects({ view: "all" });
+    const prospects = await queries.loadProspects({ projectId: null, view: "all" });
     expect(prospects[0]).toMatchObject({ name: "Acme", signalCount: 1, topStrength: 3, peopleCount: 3 });
-    expect(await queries.loadProspects({ q: "nomatch" })).toEqual([]);
+    expect(await queries.loadProspects({ projectId: null, q: "nomatch" })).toEqual([]);
 
-    const company = await queries.loadCompany(prospects[0]!.id);
+    const company = await queries.loadCompany(prospects[0]!.id, null);
     expect(company?.people).toHaveLength(3);
     expect(company?.messages.length).toBeGreaterThan(3);
 
@@ -700,7 +703,8 @@ describe("health", () => {
 describe("hourly fill", () => {
   it("sources a category's audience into it, researches, sizes up, finds people and looks up the best emails, once", async () => {
     // Only what this test adds should need work.
-    await db.update(schema.companies).set({ researchedAt: new Date(), enrichedAt: new Date() }).where(sql`researched_at is null or enriched_at is null`);
+    await db.update(schema.fits).set({ researchedAt: new Date() }).where(sql`researched_at is null`);
+    await db.update(schema.companies).set({ enrichedAt: new Date() }).where(sql`enriched_at is null`);
     await db.update(schema.companies).set({ metadata: sql`metadata || '{"peopleSearchedAt": "2026-01-01"}'::jsonb` });
     await db.update(schema.categories).set({ active: false });
     const [category] = await db.insert(schema.categories).values({ name: "iOS teams", audience: "ios" }).returning();
@@ -721,8 +725,8 @@ describe("hourly fill", () => {
       expect(first).toEqual({ sourced: 1, researched: 1, enriched: 1, peopleFound: 3, emails: 1, problems: [] });
       // Filed under the category, with Apollo's headcount over YC's.
       const [sourced] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "sourced.dev"));
+      expect(await fitsOf(sourced!.id)).toEqual([expect.objectContaining({ categoryId: category!.id, score: 88 })]);
       expect(sourced).toMatchObject({
-        categoryId: category!.id,
         teamSize: 140,
         engineers: 38,
         fundingStage: "Series B",
@@ -773,7 +777,7 @@ describe("hourly fill", () => {
   });
 
   it("ranks the CRM with reasons and learns from who replied", async () => {
-    const best = await queries.loadPeople({ view: "best" });
+    const best = await queries.loadPeople({ projectId: null, view: "best" });
     const cara = best.rows.find((row) => row.name === "Cara Fullname")!;
     // Rae, a CTO, replied earlier, so deciders already rank a little higher.
     const lift = best.learning.lifts.decider!;
@@ -789,9 +793,9 @@ describe("hourly fill", () => {
     expect(best.rows.indexOf(cara)).toBeLessThan(best.rows.indexOf(ivan));
     // Held back people aren't "best next".
     expect(best.rows.some((row) => row.name === "Lée Linked")).toBe(false);
-    expect((await queries.loadPeople({ view: "held" })).rows.some((row) => row.name === "Lée Linked")).toBe(true);
+    expect((await queries.loadPeople({ projectId: null, view: "held" })).rows.some((row) => row.name === "Lée Linked")).toBe(true);
 
-    const { learning } = await queries.loadPeople({ view: "all" });
+    const { learning } = await queries.loadPeople({ projectId: null, view: "all" });
     expect(learning.contacted).toBeGreaterThan(0);
     expect(learning.replied).toBeGreaterThan(0);
     expect(learning.byRole.map((row) => row.key)).toContain("unknown");
@@ -801,7 +805,7 @@ describe("hourly fill", () => {
 describe("categories", () => {
   it("shows a category's prospects with size, funding, key stakeholders and where each stands", async () => {
     const [category] = await db.select().from(schema.categories).where(eq(schema.categories.name, "iOS teams"));
-    const rows = await queries.loadProspects({ categoryId: category!.id });
+    const rows = await queries.loadProspects({ projectId: null, categoryId: category!.id });
     expect(rows.map((row) => row.name)).toEqual(["Sourced Co"]);
     const [row] = rows;
     expect(row).toMatchObject({
@@ -819,8 +823,8 @@ describe("categories", () => {
       ["Zed Fullname", "decider", "email"],
       ["Nora", "decider", "none"],
     ]);
-    expect(await queries.loadProspects({ categoryId: category!.id, view: "in_sequence" })).toEqual([]);
-    expect((await queries.loadProspects({ categoryId: "none" })).some((other) => other.name === "Sourced Co")).toBe(false);
+    expect(await queries.loadProspects({ projectId: null, categoryId: category!.id, view: "in_sequence" })).toEqual([]);
+    expect((await queries.loadProspects({ projectId: null, categoryId: "none" })).some((other) => other.name === "Sourced Co")).toBe(false);
 
     // The category sits in the Offstage project, whose totals include it.
     const [project] = await queries.loadProjects();
@@ -860,13 +864,17 @@ describe("categories", () => {
       { categoryId: other!.id },
     );
     expect(summary.newCompanies).toBe(1);
-    const filed = await db.select({ name: schema.companies.name, categoryId: schema.companies.categoryId }).from(schema.companies).where(sql`domain in ('sourced.dev', 'fresh-agents.dev')`);
+    const filed = await db
+      .select({ name: schema.companies.name, categoryId: schema.fits.categoryId })
+      .from(schema.fits)
+      .innerJoin(schema.companies, eq(schema.companies.id, schema.fits.companyId))
+      .where(sql`domain in ('sourced.dev', 'fresh-agents.dev')`);
     expect(Object.fromEntries(filed.map((row) => [row.name, row.categoryId]))).toEqual({ "Sourced Co": category!.id, "Fresh Agents": other!.id });
 
-    // Deleting a category keeps its companies, unfiled.
+    // Deleting a persona keeps its companies in the project, without one.
     await db.delete(schema.categories).where(eq(schema.categories.id, other!.id));
     const [fresh] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "fresh-agents.dev"));
-    expect(fresh!.categoryId).toBeNull();
+    expect(await fitsOf(fresh!.id)).toEqual([expect.objectContaining({ categoryId: null })]);
   });
 
   it("stamps a company Apollo doesn't know so it isn't paid for twice", async () => {
@@ -883,28 +891,93 @@ describe("categories", () => {
   });
 });
 
+describe("projects", () => {
+  it("keeps one record per company and person, with a fit per project, and won't pitch someone twice", async () => {
+    const offstage = await firstProjectId();
+    const [libra] = await db
+      .insert(schema.projects)
+      .values({ name: "Libra", url: "https://libra.dev", pitch: "An ops agent for AWS and GitHub.", icp: "Teams on AWS." })
+      .returning();
+    const found = {
+      source: "manual",
+      warnings: [],
+      companies: [
+        {
+          name: "Shared Co",
+          domain: "shared.dev",
+          signals: [],
+          people: [{ name: "Sam Shared", title: "CTO", email: "sam@shared.dev", emailStatus: "found" as const }],
+        },
+      ],
+    };
+    await ingest(found, { projectId: offstage });
+    // Libra finds the same company: still one company and one person, now in both projects.
+    expect(await ingest(found, { projectId: libra!.id })).toMatchObject({ newCompanies: 0, newPeople: 0 });
+    const [company] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "shared.dev"));
+    expect((await fitsOf(company!.id)).map((fit) => fit.projectId).sort()).toEqual([offstage, libra!.id].sort());
+
+    // Research scores it against one project's pitch without touching the other.
+    await engine.researchCompanyById(company!.id, libra!.id);
+    const scored = await fitsOf(company!.id);
+    expect(scored.find((fit) => fit.projectId === libra!.id)).toMatchObject({ score: 88, targetTitles: ["CTO"] });
+    expect(scored.find((fit) => fit.projectId === offstage)).toMatchObject({ score: null, researchedAt: null });
+
+    // Each project's view shows its own fit; the person says where else they are.
+    const [inLibra] = await queries.loadProspects({ projectId: libra!.id, q: "Shared" });
+    expect(inLibra).toMatchObject({ name: "Shared Co", score: 88, fits: expect.arrayContaining([expect.objectContaining({ project: "Offstage" })]) });
+    expect((await queries.loadProspects({ projectId: offstage, q: "Shared" }))[0]).toMatchObject({ score: null });
+    const people = await queries.loadPeople({ projectId: offstage, view: "shared" });
+    expect(people.rows.find((row) => row.name === "Sam Shared")?.projects.map((row) => row.project).sort()).toEqual(["Libra", "Offstage"]);
+
+    // Archiving is per project.
+    await db.update(schema.fits).set({ status: "archived" }).where(and(eq(schema.fits.companyId, company!.id), eq(schema.fits.projectId, libra!.id)));
+    expect(await queries.loadProspects({ projectId: libra!.id, q: "Shared" })).toEqual([]);
+    expect(await queries.loadProspects({ projectId: offstage, q: "Shared" })).toHaveLength(1);
+    await db.update(schema.fits).set({ status: "new" }).where(eq(schema.fits.companyId, company!.id));
+
+    const steps = [{ channel: "email" as const, waitDays: 0, guidance: "" }];
+    const [offstageCampaign] = await db.insert(schema.campaigns).values({ projectId: offstage, name: "Offstage only", angle: "x", steps, active: false }).returning();
+    const [libraCampaign] = await db.insert(schema.campaigns).values({ projectId: libra!.id, name: "Libra intro", angle: "x", steps, active: false }).returning();
+    const sam = await person("Sam Shared");
+    expect(await engine.enroll([sam.id], offstageCampaign!.id)).toMatchObject({ enrolled: 1 });
+
+    // In Offstage's sequence: Libra's campaign holds them back instead of moving them.
+    expect(await engine.enroll([sam.id], libraCampaign!.id)).toMatchObject({ enrolled: 0, otherProject: ["Sam Shared (in Offstage's sequence)"] });
+    expect(await person("Sam Shared")).toMatchObject({ stage: "active", campaignId: offstageCampaign!.id });
+
+    // Written to for Offstage last week: Libra waits, unless the owner includes them anyway.
+    await db.update(schema.people).set({ stage: "closed", closedReason: "no_reply", lastContactedAt: new Date(Date.now() - 7 * 86_400_000) }).where(eq(schema.people.id, sam.id));
+    expect(await engine.enroll([sam.id], libraCampaign!.id)).toMatchObject({ enrolled: 0, otherProject: ["Sam Shared (written to for Offstage 7d ago)"] });
+    await db.update(schema.people).set({ metadata: { inTouchOverride: true } }).where(eq(schema.people.id, sam.id));
+    expect(await engine.enroll([sam.id], libraCampaign!.id)).toMatchObject({ enrolled: 1, otherProject: [] });
+
+    // Someone a project's campaign reaches is filed in that project.
+    const [loner] = await db.insert(schema.companies).values({ name: "Loner Co", domain: "loner.dev", source: "manual" }).returning();
+    const [lou] = await db.insert(schema.people).values({ companyId: loner!.id, name: "Lou Loner", email: "lou@loner.dev", emailStatus: "found", source: "manual" }).returning();
+    await engine.enroll([lou!.id], libraCampaign!.id);
+    expect((await fitsOf(loner!.id)).map((fit) => fit.projectId)).toEqual([libra!.id]);
+
+    for (const id of [sam.id, lou!.id]) await db.update(schema.people).set({ stage: "closed", campaignId: null }).where(eq(schema.people.id, id));
+    await db.delete(schema.campaigns).where(inArray(schema.campaigns.id, [offstageCampaign!.id, libraCampaign!.id]));
+    await db.delete(schema.projects).where(eq(schema.projects.id, libra!.id));
+  });
+});
+
 describe("personas and campaigns", () => {
   let n = 0;
   async function setup() {
     n += 1;
     const domain = `persona${n}.dev`;
+    const projectId = await firstProjectId();
     const [persona] = await db
       .insert(schema.categories)
-      .values({ name: "Persona test", description: "Series A teams shipping iOS apps.", targetTitles: ["Head of Mobile"] })
+      .values({ projectId, name: "Persona test", description: "Series A teams shipping iOS apps.", targetTitles: ["Head of Mobile"] })
       .returning();
     const [company] = await db
       .insert(schema.companies)
-      .values({
-        name: `Persona Co ${n}`,
-        domain,
-        source: "manual",
-        categoryId: persona!.id,
-        teamSize: 40,
-        engineers: 12,
-        fundingStage: "Series A",
-        metadata: { targetTitles: ["CTO"] },
-      })
+      .values({ name: `Persona Co ${n}`, domain, source: "manual", teamSize: 40, engineers: 12, fundingStage: "Series A" })
       .returning();
+    await db.insert(schema.fits).values({ companyId: company!.id, projectId, categoryId: persona!.id, targetTitles: ["CTO"] });
     const [person] = await db
       .insert(schema.people)
       .values({
@@ -920,6 +993,7 @@ describe("personas and campaigns", () => {
     const [campaign] = await db
       .insert(schema.campaigns)
       .values({
+        projectId,
         name: `Email then LinkedIn ${n}`,
         angle: "x",
         active: false,

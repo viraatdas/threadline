@@ -8,8 +8,10 @@ import {
   campaigns,
   categories,
   companies,
+  fits,
   messages,
   people,
+  projects,
   signals,
   type Campaign,
   type Company,
@@ -17,6 +19,7 @@ import {
   type Person,
 } from "@/lib/db/schema";
 import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type DraftSource, type InTouch, type Product } from "@/lib/domain";
+import { fileCompanies, fitView, loadFits, pickFit } from "@/lib/fits";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
 import {
@@ -35,7 +38,7 @@ import type { FoundPerson } from "@/lib/sources/types";
 import { fetchWebsite } from "@/lib/sources/website";
 import { fetchYcCompany, searchYcDirectory } from "@/lib/sources/yc";
 import { rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf } from "@/lib/rank";
-import { loadProducts, productForCompany } from "@/lib/seed";
+import { loadProducts } from "@/lib/seed";
 import {
   loadApiKey,
   loadRuntimeState,
@@ -67,7 +70,11 @@ async function mapLimit<T, R>(items: T[], limit: number, run: (item: T) => Promi
 
 // ── Research ────────────────────────────────────────────────────────────────
 
-export async function researchCompanyById(companyId: string) {
+// Research reads a company against each project it's filed in (or only the
+// one asked for), so the same company can be a strong fit for one product and
+// a poor one for another. What it fetches along the way (website, GitHub
+// workflows) is shared.
+export async function researchCompanyById(companyId: string, projectId?: string | null) {
   const database = getDatabase();
   const [company] = await database.select().from(companies).where(eq(companies.id, companyId)).limit(1);
   if (!company) throw new Error("Company not found.");
@@ -105,23 +112,35 @@ export async function researchCompanyById(companyId: string) {
     .where(eq(signals.companyId, companyId))
     .orderBy(desc(signals.strength), desc(signals.observedAt))
     .limit(12);
-  const research = await researchCompany({
-    product: await productForCompany(company),
-    company,
-    signals: companySignals,
-    website,
-  });
+  let targets = projectId ? [projectId] : (((await loadFits([companyId])).get(companyId) ?? []).map((fit) => fit.projectId));
+  if (!targets.length) {
+    const [first] = await database.select({ id: projects.id }).from(projects).orderBy(asc(projects.createdAt)).limit(1);
+    if (!first) throw new Error("Add a project first: research reads companies against a project's pitch.");
+    targets = [first.id];
+  }
+  const productOf = await loadProducts();
+  let research: Awaited<ReturnType<typeof researchCompany>> | undefined;
+  for (const target of targets) {
+    research = await researchCompany({ product: productOf(target), company, signals: companySignals, website });
+    await fileCompanies([companyId], target);
+    await database
+      .update(fits)
+      .set({
+        score: research.score,
+        fitSummary: research.fitSummary,
+        hook: research.hook || null,
+        targetTitles: research.targetTitles,
+        researchedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(fits.companyId, companyId), eq(fits.projectId, target)));
+  }
   await database
     .update(companies)
     .set({
-      score: research.score,
-      fitSummary: research.fitSummary,
-      hook: research.hook || null,
-      researchedAt: new Date(),
       githubLogin: company.githubLogin ?? githubLogin ?? null,
       linkedinUrl: company.linkedinUrl ?? website?.links.linkedin ?? null,
       metadata: sql`${companies.metadata} || ${JSON.stringify({
-        targetTitles: research.targetTitles,
         website: website
           ? { title: website.title ?? null, description: website.description ?? null, mentions: website.mentions, emails: website.emails }
           : null,
@@ -155,12 +174,12 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   }
   const apolloKey = await loadApiKey("apollo");
   if (apolloKey && company.domain) {
-    // The key stakeholders: the persona's titles first, then those research named.
-    const [persona] = company.categoryId
-      ? await database.select({ targetTitles: categories.targetTitles }).from(categories).where(eq(categories.id, company.categoryId)).limit(1)
-      : [];
-    const researched = Array.isArray(company.metadata.targetTitles) ? company.metadata.targetTitles.filter((title): title is string => typeof title === "string") : [];
-    const titles = [...new Set([...(persona?.targetTitles ?? []), ...researched])].slice(0, 12);
+    // The key stakeholders for every project it's filed in: each persona's
+    // titles first, then those research named.
+    const companyFits = (await loadFits([company.id])).get(company.id) ?? [];
+    const titles = [
+      ...new Set([...companyFits.flatMap((fit) => fit.persona?.targetTitles ?? []), ...companyFits.flatMap((fit) => fit.targetTitles)]),
+    ].slice(0, 12);
     try {
       found.push(...(await apolloFindPeople({ apiKey: apolloKey, domain: company.domain, limit: 6, ...(titles.length ? { titles } : {}) })));
     } catch (error) {
@@ -342,7 +361,8 @@ export async function enroll(personIds: string[], campaignId: string) {
     ne(sql`coalesce(${people.campaignId}::text, '')`, campaignId),
   );
   const candidates = await database.select().from(people).where(eligible);
-  const { ready, heldBack } = await sortByTouch(candidates);
+  const { clear, otherProject } = await sortByProject(candidates, campaign.projectId);
+  const { ready, heldBack } = await sortByTouch(clear);
   const enrolled = ready.length
     ? await database
         .update(people)
@@ -351,8 +371,48 @@ export async function enroll(personIds: string[], campaignId: string) {
         .returning({ id: people.id })
     : [];
   for (const { id } of enrolled) await skipOpenDrafts(id, "Moved to another campaign");
+  // Whoever a project's campaign reaches is that project's prospect too.
+  if (campaign.projectId) {
+    const companyIds = candidates.flatMap((person) => (person.companyId && ready.includes(person.id) ? [person.companyId] : []));
+    await fileCompanies(companyIds, campaign.projectId);
+  }
   const drafted = await draftDue({ personIds: enrolled.map((p) => p.id) });
-  return { enrolled: enrolled.length, skipped: personIds.length - enrolled.length - heldBack.length, heldBack, ...drafted };
+  return {
+    enrolled: enrolled.length,
+    skipped: personIds.length - enrolled.length - heldBack.length - otherProject.length,
+    heldBack,
+    otherProject,
+    ...drafted,
+  };
+}
+
+const PROJECT_COOLDOWN_DAYS = 30;
+
+// One relationship per person, whichever product is being sold: someone in
+// another project's sequence stays there (stop it first), and someone written
+// to for another project in the last 30 days waits, unless the owner chose
+// "Include anyway" for them.
+async function sortByProject(candidates: Person[], projectId: string | null) {
+  const campaignIds = [...new Set(candidates.flatMap((person) => (person.campaignId ? [person.campaignId] : [])))];
+  const owners = campaignIds.length
+    ? await getDatabase()
+        .select({ id: campaigns.id, projectId: campaigns.projectId, project: projects.name })
+        .from(campaigns)
+        .leftJoin(projects, eq(projects.id, campaigns.projectId))
+        .where(inArray(campaigns.id, campaignIds))
+    : [];
+  const clear: Person[] = [];
+  const otherProject: string[] = [];
+  for (const person of candidates) {
+    const owner = owners.find((row) => row.id === person.campaignId);
+    const elsewhere = owner?.projectId && projectId && owner.projectId !== projectId;
+    const recent = person.lastContactedAt && Date.now() - person.lastContactedAt.getTime() < PROJECT_COOLDOWN_DAYS * DAY;
+    if (elsewhere && person.stage === "active") otherProject.push(`${person.name} (in ${owner.project}'s sequence)`);
+    else if (elsewhere && recent && person.metadata.inTouchOverride !== true) {
+      otherProject.push(`${person.name} (written to for ${owner.project} ${Math.max(1, Math.round((Date.now() - person.lastContactedAt!.getTime()) / DAY))}d ago)`);
+    } else clear.push(person);
+  }
+  return { clear, otherProject };
 }
 
 // Launching a campaign that held people without drafting: the "already in
@@ -558,7 +618,7 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
       }
       try {
         const product = productOf(campaign.projectId);
-        const context = await draftingContext(current, product);
+        const context = await draftingContext(current, campaign.projectId, product);
         const draft = await draftStep({
           settings,
           product,
@@ -597,11 +657,13 @@ export async function draftDue(options: { personIds?: string[]; limit?: number }
 // Everything a draft is written from: the company and its dated signals
 // (refreshed from the open web at most every two weeks), the sequence so far,
 // and what the CRM knows.
-async function draftingContext(person: Person, product: Product) {
+async function draftingContext(person: Person, projectId: string | null, product: Product) {
   const database = getDatabase();
   const [company] = person.companyId
     ? await database.select().from(companies).where(eq(companies.id, person.companyId)).limit(1)
     : [];
+  // Research's verdict and the persona for the product this campaign sells.
+  const fit = company ? pickFit((await loadFits([company.id])).get(company.id), projectId) : null;
   // A failed web search costs the draft nothing but freshness.
   if (company) await refreshWebSignals(company, product, person).catch(() => undefined);
   const companySignals = person.companyId
@@ -620,23 +682,16 @@ async function draftingContext(person: Person, product: Product) {
     .limit(12);
   const inTouch = readInTouch(person.metadata);
   return {
-    company: company ?? null,
+    company: company ? { ...company, fitSummary: fit?.fitSummary ?? null, hook: fit?.hook ?? null } : null,
     signals: companySignals,
     history,
     inTouch: inTouch ? describeInTouch(inTouch) : undefined,
-    crm: await crmContext(person, company ?? null),
+    crm: await crmContext(person, company ?? null, fit?.persona ?? null),
   };
 }
 
-async function crmContext(person: Person, company: Company | null): Promise<DraftCrm> {
+async function crmContext(person: Person, company: Company | null, persona: { name: string; description: string | null } | null): Promise<DraftCrm> {
   const database = getDatabase();
-  const [persona] = company?.categoryId
-    ? await database
-        .select({ name: categories.name, description: categories.description })
-        .from(categories)
-        .where(eq(categories.id, company.categoryId))
-        .limit(1)
-    : [];
   const colleagues = company
     ? await database
         .select({ name: people.name, title: people.title, lastContactedAt: people.lastContactedAt })
@@ -647,7 +702,7 @@ async function crmContext(person: Person, company: Company | null): Promise<Draf
   const funding = company ? describeFunding(company) : null;
   const stakeholder = stakeholderOf(person.title);
   return {
-    persona: persona ?? null,
+    persona: persona ? { name: persona.name, description: persona.description } : null,
     facts: company
       ? [
           company.teamSize ? `Team: ${company.teamSize} people${company.engineers ? `, ${company.engineers} in engineering` : ""}` : null,
@@ -712,7 +767,7 @@ export async function previewSequence(campaignId: string, personId: string) {
   if (!campaign || !person) throw new Error("Campaign or person not found.");
   const settings = await loadSettings();
   const product = (await loadProducts())(campaign.projectId);
-  const context = await draftingContext(person, product);
+  const context = await draftingContext(person, campaign.projectId, product);
   const history: Pick<Message, "channel" | "direction" | "subject" | "body" | "sentAt">[] = [...context.history];
   const steps: { channel: Channel; waitDays: number; subject: string | null; body: string; sources: DraftSource[]; skipped: string | null }[] = [];
   let at = Date.now();
@@ -759,7 +814,7 @@ export async function redraft(messageId: string) {
   if (!row || row.message.step === null) throw new Error("Draft not found.");
   if (!["draft", "failed"].includes(row.message.status)) throw new Error("Only unsent drafts can be rewritten.");
   const product = (await loadProducts())(row.campaign.projectId);
-  const context = await draftingContext(row.person, product);
+  const context = await draftingContext(row.person, row.campaign.projectId, product);
   const draft = await draftStep({
     settings: await loadSettings(),
     product,
@@ -1254,30 +1309,37 @@ export async function fillPipeline(deadline: number) {
     await saveRuntimeState({ sourcedAt });
   }
 
-  // Strongest signals first; a company whose research failed waits a day.
+  // Strongest signals first; a fit whose research failed waits a day. Each
+  // fit is researched against its own project's pitch.
   const unresearched = await database
-    .select({ id: companies.id })
-    .from(companies)
+    .select({ companyId: fits.companyId, projectId: fits.projectId, metadata: fits.metadata })
+    .from(fits)
     .where(
       and(
-        isNull(companies.researchedAt),
-        ne(companies.status, "archived"),
-        sql`coalesce((${companies.metadata}->>'researchTriedAt')::timestamptz, 'epoch') < now() - interval '1 day'`,
+        isNull(fits.researchedAt),
+        ne(fits.status, "archived"),
+        sql`coalesce((${fits.metadata}->>'researchTriedAt')::timestamptz, 'epoch') < now() - interval '1 day'`,
       ),
     )
-    .orderBy(sql`(select max(s.strength) from signals s where s.company_id = "companies"."id") desc nulls last`, desc(companies.createdAt))
+    .orderBy(sql`(select max(s.strength) from signals s where s.company_id = "fits"."company_id") desc nulls last`, desc(fits.createdAt))
     .limit(RESEARCH_PER_RUN);
-  for (const { id } of unresearched) {
+  for (const { companyId, projectId } of unresearched) {
     if (!inTime()) break;
-    await database.update(companies).set({ metadata: stamp("researchTriedAt") }).where(eq(companies.id, id));
+    await database
+      .update(fits)
+      .set({ metadata: sql`${fits.metadata} || ${JSON.stringify({ researchTriedAt: new Date().toISOString() })}::jsonb` })
+      .where(and(eq(fits.companyId, companyId), eq(fits.projectId, projectId)));
     try {
-      await researchCompanyById(id);
+      await researchCompanyById(companyId, projectId);
       done.researched += 1;
     } catch (error) {
       problems.push(`Research: ${describeError(error)}`);
     }
   }
 
+  // Enrichment and people search serve every project a company fits.
+  const goodFit = sql`exists (select 1 from fits f where f.company_id = "companies"."id" and f.score >= ${FIT_FOR_PEOPLE} and f.status <> 'archived')`;
+  const bestFit = sql`(select max(f.score) from fits f where f.company_id = "companies"."id" and f.status <> 'archived') desc nulls last`;
   const today = new Date().toISOString().slice(0, 10);
   const apolloKey = await loadApiKey("apollo");
   let companyLookups = state.apolloCompanyLookups?.day === today ? state.apolloCompanyLookups.count : 0;
@@ -1285,8 +1347,8 @@ export async function fillPipeline(deadline: number) {
     const unenriched = await database
       .select({ id: companies.id })
       .from(companies)
-      .where(and(gte(companies.score, FIT_FOR_PEOPLE), ne(companies.status, "archived"), isNotNull(companies.domain), isNull(companies.enrichedAt)))
-      .orderBy(desc(companies.score))
+      .where(and(goodFit, isNotNull(companies.domain), isNull(companies.enrichedAt)))
+      .orderBy(bestFit)
       .limit(APOLLO_COMPANIES_PER_DAY - companyLookups);
     for (const { id } of unenriched) {
       if (!inTime()) break;
@@ -1307,13 +1369,12 @@ export async function fillPipeline(deadline: number) {
     .from(companies)
     .where(
       and(
-        gte(companies.score, FIT_FOR_PEOPLE),
-        ne(companies.status, "archived"),
+        goodFit,
         sql`${companies.metadata}->>'peopleSearchedAt' is null`,
         sql`not exists (select 1 from people p where p.company_id = "companies"."id")`,
       ),
     )
-    .orderBy(desc(companies.score))
+    .orderBy(bestFit)
     .limit(PEOPLE_PER_RUN);
   for (const { id } of needPeople) {
     if (!inTime()) break;
@@ -1337,7 +1398,7 @@ export async function fillPipeline(deadline: number) {
         and(
           eq(people.stage, "new"),
           isNotNull(companies.domain),
-          gte(companies.score, FIT_FOR_PEOPLE),
+          goodFit,
           or(isNull(people.emailStatus), eq(people.emailStatus, "guessed")),
           sql`${people.metadata}->>'apolloCheckedAt' is null`,
           sql`coalesce(${people.metadata}->>'apolloHasEmail', 'true') <> 'false'`,
@@ -1346,8 +1407,9 @@ export async function fillPipeline(deadline: number) {
         ),
       )
       .limit(300);
+    const candidateFits = await loadFits(candidates.map((row) => row.company.id));
     const best = candidates
-      .map((row) => ({ id: row.person.id, rank: rankPerson(rankInputFor(row.person, row.company)) }))
+      .map((row) => ({ id: row.person.id, rank: rankPerson(rankInputFor(row.person, row.company, fitView(pickFit(candidateFits.get(row.company.id), null)))) }))
       .filter((row) => row.rank.stakeholder === "decider" || row.rank.stakeholder === "champion")
       .sort((a, b) => b.rank.score - a.rank.score);
     for (const { id } of best) {

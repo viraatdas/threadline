@@ -74,13 +74,6 @@ export async function loadProducts() {
   };
 }
 
-export async function productForCompany(company: { categoryId: string | null }): Promise<Product> {
-  const [category] = company.categoryId
-    ? await getDatabase().select({ projectId: categories.projectId }).from(categories).where(eq(categories.id, company.categoryId)).limit(1)
-    : [];
-  return (await loadProducts())(category?.projectId);
-}
-
 async function firstProject() {
   const [row] = await getDatabase().select().from(projects).orderBy(asc(projects.createdAt)).limit(1);
   return row;

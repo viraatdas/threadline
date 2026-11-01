@@ -104,6 +104,7 @@ export function CampaignView({
           campaigns={campaigns}
           apollo={apollo}
           defaultCampaignId={campaign.id}
+          projectId={campaign.projectId}
           empty="No one enrolled yet. Pick from the best candidates below."
         />
       </Section>
@@ -117,6 +118,7 @@ export function CampaignView({
           campaigns={campaigns}
           apollo={apollo}
           defaultCampaignId={campaign.id}
+          projectId={campaign.projectId}
           empty={
             <>
               No candidates yet. See <Link href="/people" className="font-medium text-accent-strong hover:underline">People</Link>.

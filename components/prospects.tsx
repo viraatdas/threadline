@@ -15,6 +15,7 @@ export function Prospects({
   campaigns,
   categories,
   apollo,
+  projectId,
 }: {
   rows: ProspectRow[];
   view: string;
@@ -24,6 +25,7 @@ export function Prospects({
   campaigns: { id: string; name: string }[];
   categories: { id: string; name: string }[];
   apollo: boolean;
+  projectId: string | null;
 }) {
   const scopes = [{ id: "", name: "All personas" }, ...categories, { id: "none", name: "No persona" }];
   return (
@@ -64,6 +66,7 @@ export function Prospects({
         categories={categories}
         showCategory
         apollo={apollo}
+        projectId={projectId}
         empty={
           <>
             No companies here yet. <Link href="/find" className="font-medium text-accent-strong hover:underline">Find some</Link>.

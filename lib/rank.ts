@@ -1,4 +1,4 @@
-import type { Company, Person } from "@/lib/db/schema";
+import type { Person } from "@/lib/db/schema";
 import { readInTouch, type Channel } from "@/lib/domain";
 
 // Who to contact first. A person's score is their company's fit (from
@@ -109,15 +109,22 @@ export function rankPerson(input: RankInput, lifts: Lifts = {}, opensWith?: Chan
   return { score: Math.round(Math.min(100, fit * roleWeight * reach * (lift?.lift ?? 1))), stakeholder, reasons };
 }
 
-// `personaTitles` are the key stakeholders the owner named for the company's
-// persona; they count like the titles research names.
+// What ranking reads from a company's fit for the project in view.
+// `personaTitles` are the key stakeholders the owner named for its persona;
+// they count like the titles research names.
+export interface FitView {
+  score: number | null;
+  hook: string | null;
+  fitSummary: string | null;
+  targetTitles: string[];
+  personaTitles: string[];
+}
+
 export function rankInputFor(
   person: Pick<Person, "title" | "email" | "emailStatus" | "linkedinUrl" | "twitterUrl" | "metadata">,
-  company: Pick<Company, "name" | "score" | "hook" | "fitSummary" | "metadata"> | null,
-  personaTitles: string[] = [],
+  company: { name: string } | null,
+  fit: FitView | null,
 ): RankInput {
-  const researched = company?.metadata.targetTitles;
-  const titles = [...personaTitles, ...(Array.isArray(researched) ? researched : [])];
   return {
     title: person.title,
     email: person.email,
@@ -127,10 +134,10 @@ export function rankInputFor(
     company: company
       ? {
           name: company.name,
-          score: company.score,
-          hook: company.hook,
-          fitSummary: company.fitSummary,
-          targetTitles: titles.filter((title): title is string => typeof title === "string"),
+          score: fit?.score ?? null,
+          hook: fit?.hook ?? null,
+          fitSummary: fit?.fitSummary ?? null,
+          targetTitles: [...(fit?.personaTitles ?? []), ...(fit?.targetTitles ?? [])],
         }
       : null,
     inTouch: Boolean(readInTouch(person.metadata)) && person.metadata.inTouchOverride !== true,
