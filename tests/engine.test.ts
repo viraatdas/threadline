@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { PGlite } from "@electric-sql/pglite";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
@@ -35,6 +35,10 @@ const harness = vi.hoisted(() => ({
   webSearches: 0,
   apolloTitles: [] as (string[] | undefined)[],
   acceptsMail: false,
+  // LinkedIn activity reads: off unless a test turns the worker on for them.
+  activityOn: false,
+  activityStarts: [] as string[],
+  activityRuns: {} as Record<string, Record<string, unknown>>,
 }));
 
 vi.mock("@/lib/db/client", () => ({ getDatabase: () => harness.db }));
@@ -147,7 +151,15 @@ vi.mock("@/lib/linkedin", async (importOriginal) => {
       harness.inboxRuns += 1;
       return "inbox-run";
     },
-    workflow: async (workflowId: string) => ({ workflowId, status: "completed", data: harness.inbox }),
+    startActivityRead: async (personUrl: string) => {
+      if (!harness.activityOn) throw new Error("Browser worker request failed (HTTP 503).");
+      harness.activityStarts.push(personUrl);
+      return `activity-${harness.activityStarts.length}`;
+    },
+    workflow: async (workflowId: string) =>
+      workflowId.startsWith("activity-")
+        ? { workflowId, ...(harness.activityRuns[workflowId] ?? { status: "running" }) }
+        : { workflowId, status: "completed", data: harness.inbox },
   };
   return { ...actual, LinkedinClient: { load: async () => client } };
 });
@@ -972,7 +984,7 @@ describe("personas and campaigns", () => {
 
     harness.webFindings = [{ fact: "Shipped v2 of their iOS app.", url: "https://persona.dev/blog/v2", date: "2026-10-01" }];
     const searches = harness.webSearches;
-    expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 1, heldBack: [] });
+    expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 1, heldBack: [], waiting: 0 });
     expect(harness.webSearches).toBe(searches + 1);
 
     // The web finding is on file with its source and its own date.
@@ -1003,7 +1015,7 @@ describe("personas and campaigns", () => {
     await engine.enroll([person.id], campaign.id);
     harness.gmailThreads.push({ email: person.email!, id: "t-launch", at: new Date() });
     try {
-      expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 0, heldBack: ["Pia Persona"] });
+      expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 0, heldBack: ["Pia Persona"], waiting: 0 });
     } finally {
       harness.gmailThreads = harness.gmailThreads.filter((thread) => thread.id !== "t-launch");
     }
@@ -1020,5 +1032,164 @@ describe("personas and campaigns", () => {
       ["linkedin_invite", null, "step 2 body", null],
     ]);
     expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
+  });
+});
+
+describe("LinkedIn activity", () => {
+  const DAY = 86_400_000;
+  // A LinkedIn activity id carries its creation time above the low 22 bits.
+  const activityId = (at: number) => (BigInt(at) * BigInt(4_194_304) + BigInt(12_345)).toString();
+  let n = 0;
+
+  async function setup(options: { active?: boolean } = {}) {
+    n += 1;
+    const domain = `posts${n}.dev`;
+    const [company] = await db.insert(schema.companies).values({ name: `Posts Co ${n}`, domain, source: "manual" }).returning();
+    const person = await addPerson(company!.id, domain);
+    const [campaign] = await db
+      .insert(schema.campaigns)
+      .values({
+        name: `Posts campaign ${n}`,
+        angle: "x",
+        active: options.active ?? false,
+        steps: [
+          { channel: "email", waitDays: 0, guidance: "" },
+          { channel: "linkedin_invite", waitDays: 1, guidance: "" },
+        ],
+      })
+      .returning();
+    return { company: company!, person, campaign: campaign! };
+  }
+
+  async function addPerson(companyId: string, domain: string) {
+    n += 1;
+    const [person] = await db
+      .insert(schema.people)
+      .values({
+        companyId,
+        name: `Lia Li ${n}`,
+        title: "CTO",
+        email: `lia${n}@${domain}`,
+        emailStatus: "found",
+        linkedinUrl: `https://www.linkedin.com/in/lia-li-${n}`,
+        source: "manual",
+      })
+      .returning();
+    return person!;
+  }
+
+  const activityOf = async (personId: string) => {
+    const [row] = await db.select().from(schema.people).where(eq(schema.people.id, personId));
+    return row!.metadata.linkedinActivity as Record<string, unknown> | undefined;
+  };
+
+  beforeEach(() => {
+    harness.activityOn = true;
+  });
+  afterEach(() => {
+    harness.activityOn = false;
+  });
+
+  it("reads the posts of people staged into a LinkedIn campaign and files them as dated, linked signals", async () => {
+    const { company, person, campaign } = await setup();
+    await engine.enroll([person.id], campaign.id);
+    expect(harness.activityStarts.at(-1)).toBe(person.linkedinUrl);
+    const runId = (await activityOf(person.id))!.runId as string;
+    expect(runId).toMatch(/^activity-/);
+
+    const postedAt = Date.now() - 12 * DAY;
+    harness.activityRuns[runId] = {
+      status: "completed",
+      data: {
+        posts: [
+          { urn: `urn:li:activity:${activityId(postedAt)}`, text: "Our iOS CI queue hit 40 minutes today", when: "1w", repost: false },
+          { text: "Hiring an iOS engineer in Berlin", when: "3d", url: "https://evil.example/x" },
+          { text: "Throwback to our launch", when: "5mo" },
+          { text: "   ", when: "1d" },
+        ],
+      },
+    };
+    await engine.refresh();
+
+    const posts = await db
+      .select()
+      .from(schema.signals)
+      .where(and(eq(schema.signals.companyId, company.id), eq(schema.signals.kind, "linkedin")));
+    // The five-month-old post is too old to mention; the blank one is nothing.
+    expect(posts.map((post) => [post.title, post.strength]).sort()).toEqual([
+      ["Hiring an iOS engineer in Berlin", 2],
+      ["Our iOS CI queue hit 40 minutes today", 3],
+    ]);
+    const exact = posts.find((post) => post.strength === 3)!;
+    expect(exact.url).toBe(`https://www.linkedin.com/feed/update/urn:li:activity:${activityId(postedAt)}/`);
+    expect(exact.observedAt.getTime()).toBe(postedAt);
+    expect(exact.detail).toBe(`${person.name} on LinkedIn`);
+    // A link that isn't LinkedIn's own becomes their activity page.
+    expect(posts.find((post) => post.strength === 2)!.url).toBe(`${person.linkedinUrl}/recent-activity/all/`);
+    expect(await activityOf(person.id)).toMatchObject({ runId: null, posts: 2 });
+
+    // Launch reuses the read (no second visit) and drafts from the posts at once.
+    const starts = harness.activityStarts.length;
+    expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 1, heldBack: [], waiting: 0 });
+    expect(harness.activityStarts.length).toBe(starts);
+    expect(harness.draftInputs.at(-1)!.signals.some((signal) => signal.kind === "linkedin")).toBe(true);
+    expect(await engine.queueActivityReads([person.id])).toBe(0);
+  });
+
+  it("holds the first draft while the read runs, then writes it without after 30 minutes", async () => {
+    const { person, campaign } = await setup();
+    await engine.enroll([person.id], campaign.id);
+    expect(await engine.launchCampaign(campaign.id)).toEqual({ drafted: 0, heldBack: [], waiting: 1 });
+    expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
+
+    // Still running half an hour later: the draft goes ahead without the posts.
+    const late = new Date(Date.now() - 31 * 60_000).toISOString();
+    await db
+      .update(schema.people)
+      .set({ metadata: sql`jsonb_set(${schema.people.metadata}, '{linkedinActivity,queuedAt}', ${JSON.stringify(late)}::jsonb)` })
+      .where(eq(schema.people.id, person.id));
+    expect(await engine.draftDue({ personIds: [person.id] })).toMatchObject({ drafted: 1, waiting: 0 });
+  });
+
+  it("drafts at once when the worker can't take the read", async () => {
+    harness.activityOn = false;
+    const { person, campaign } = await setup({ active: true });
+    expect(await engine.enroll([person.id], campaign.id)).toMatchObject({ enrolled: 1, drafted: 1, waiting: 0 });
+    expect(await activityOf(person.id)).toBeUndefined();
+  });
+
+  it("keeps to the daily cap, and retries a failed read after a day", async () => {
+    const settings = await loadSettings();
+    const { company, person, campaign } = await setup();
+    const colleague = await addPerson(company.id, `posts${n}.dev`);
+    const [today] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(schema.people)
+      .where(sql`(${schema.people.metadata}->'linkedinActivity'->>'queuedAt')::timestamptz > now() - interval '1 day'`);
+    await saveSettings({ ...settings, dailyActivityReads: today!.count + 1 });
+    try {
+      const before = harness.activityStarts.length;
+      await engine.enroll([person.id, colleague.id], campaign.id);
+      expect(harness.activityStarts.length).toBe(before + 1);
+    } finally {
+      await saveSettings(settings);
+    }
+
+    const [read] = await db
+      .select()
+      .from(schema.people)
+      .where(and(inArray(schema.people.id, [person.id, colleague.id]), sql`${schema.people.metadata}->'linkedinActivity'->>'runId' is not null`));
+    const runId = (read!.metadata.linkedinActivity as { runId: string }).runId;
+    harness.activityRuns[runId] = { status: "failed", code: "runFailed", message: "The browser run failed." };
+    await engine.refresh();
+    expect(await activityOf(read!.id)).toMatchObject({ runId: null, failedAt: expect.any(String) });
+    expect(await engine.queueActivityReads([read!.id])).toBe(0);
+
+    const dayAgo = new Date(Date.now() - DAY - 60_000).toISOString();
+    await db
+      .update(schema.people)
+      .set({ metadata: sql`jsonb_set(${schema.people.metadata}, '{linkedinActivity,failedAt}', ${JSON.stringify(dayAgo)}::jsonb)` })
+      .where(eq(schema.people.id, read!.id));
+    expect(await engine.queueActivityReads([read!.id])).toBe(1);
   });
 });

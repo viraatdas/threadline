@@ -247,7 +247,63 @@ SCROLL_MESSAGING_JS = r"""
   return { loaded: list.children.length, output: trusted ? { conversations } : null, classes };
 })()
 """
-PREPARE = {"linkedin_messaging": ("https://www.linkedin.com/messaging/", SCROLL_MESSAGING_JS)}
+
+# A person's Posts activity (their posts and reposts, newest first). Each post
+# carries its activity URN, which the app turns into the post's link and exact
+# date. If no post shows and the page doesn't say they have none, the agent
+# reads the page instead.
+READ_ACTIVITY_JS = r"""
+(async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const flat = (value) => (value || "").replace(/\s+/g, " ").trim();
+  const items = () => [...document.querySelectorAll('[data-urn^="urn:li:activity:"]')];
+  const empty = () => /hasn[’']t posted|no posts yet|nothing to see for now/i.test(document.body?.innerText || "");
+  for (let i = 0; i < 24 && !items().length && !empty(); i++) await sleep(500);
+  // Two short scrolls load a few more posts; five is all the app keeps.
+  for (let i = 0; i < 2 && items().length && items().length < 5; i++) {
+    window.scrollBy(0, Math.floor(window.innerHeight * 0.9));
+    await sleep(1200);
+  }
+  const found = items();
+  if (!found.length) return empty() ? { loaded: 0, output: { posts: [] }, classes: [] } : { loaded: -1, output: null, classes: [] };
+  const posts = [];
+  const seen = new Set();
+  for (const item of found) {
+    const urn = item.getAttribute("data-urn");
+    if (seen.has(urn)) continue;
+    seen.add(urn);
+    const header = flat(item.querySelector(".update-components-header, .feed-shared-header")?.textContent);
+    // Reactions and comments on other people's posts aren't theirs to cite.
+    if (/commented on|likes this|loves this|celebrates this|supports this|finds this/i.test(header)) continue;
+    const text = flat(item.querySelector(".update-components-text, .feed-shared-update-v2__description, .feed-shared-inline-show-more-text")?.textContent);
+    const when = flat(item.querySelector(".update-components-actor__sub-description, .feed-shared-actor__sub-description")?.textContent).split("•")[0].trim();
+    posts.push({ urn, text: text.slice(0, 1000), when: when.slice(0, 60), repost: /reposted/i.test(header) });
+    if (posts.length >= 5) break;
+  }
+  const withText = posts.filter((post) => post.text);
+  const trusted = withText.length > 0 && withText.length >= Math.ceil(posts.length * 0.6);
+  // When the read fails, the class names in one post (never its text) show
+  // what LinkedIn's markup changed to.
+  const classes = trusted ? [] : [...new Set([...found[0].querySelectorAll("[class]")].flatMap((el) => [...el.classList]))].slice(0, 120);
+  return { loaded: found.length, output: trusted ? { posts: withText } : null, classes };
+})()
+"""
+PROFILE_URL = re.compile(r"^https://www\.linkedin\.com/in/([A-Za-z0-9_%-]{1,100})/?$")
+
+
+def activity_url(args: dict[str, Any]) -> str:
+    profile = args.get("profile")
+    match = PROFILE_URL.match(profile) if isinstance(profile, str) else None
+    if not match:
+        raise ValueError("prepareArgs.profile must be https://www.linkedin.com/in/<name>")
+    return f"https://www.linkedin.com/in/{match.group(1)}/recent-activity/all/"
+
+
+# name → (the page to open, from the run's prepareArgs; the script that reads it)
+PREPARE = {
+    "linkedin_messaging": (lambda _args: "https://www.linkedin.com/messaging/", SCROLL_MESSAGING_JS),
+    "linkedin_activity": (activity_url, READ_ACTIVITY_JS),
+}
 
 
 async def prepare_page(session: BrowserSession, url: str, script: str) -> tuple[int, dict[str, Any] | None, list[str]]:
@@ -281,7 +337,8 @@ async def execute(run: dict[str, Any]) -> None:
         recipe = PREPARE.get(run.get("prepare") or "")
         read = None
         if recipe:
-            loaded, read, classes = await prepare_page(session, *recipe)
+            page, script = recipe
+            loaded, read, classes = await prepare_page(session, page(run.get("prepareArgs") or {}), script)
             run["prepared"] = {"loaded": loaded, "read": read is not None, "classes": classes}
             log.info("run %s prepared %s (%s items, %s)", run["id"], run["prepare"], loaded, "read" if read else "agent reads")
         if read is not None:
@@ -315,7 +372,7 @@ async def execute(run: dict[str, Any]) -> None:
         except Exception:
             pass
     # The task holds the approved message; it isn't needed once the run is done.
-    run.update(task=None, finishedAt=time.time())
+    run.update(task=None, prepareArgs=None, finishedAt=time.time())
     save_run(run)
     log.info("run %s %s", run["id"], run["status"])
 
@@ -460,6 +517,14 @@ async def create_run(request: Request) -> JSONResponse:
     prepare = body.get("prepare")
     if prepare is not None and prepare not in PREPARE:
         return JSONResponse({"error": f"prepare must be one of {sorted(PREPARE)}"}, status_code=422)
+    # Recipes take only a validated profile URL; callers never supply script.
+    raw_args = body.get("prepareArgs") or {}
+    prepare_args = {"profile": raw_args["profile"]} if isinstance(raw_args, dict) and isinstance(raw_args.get("profile"), str) else {}
+    if prepare is not None:
+        try:
+            PREPARE[prepare][0](prepare_args)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=422)
     max_steps = body.get("maxSteps") or 25
     run = {
         "id": str(uuid.uuid4()),
@@ -467,6 +532,7 @@ async def create_run(request: Request) -> JSONResponse:
         "task": task,
         "outputSchema": schema,
         "prepare": prepare,
+        "prepareArgs": prepare_args if prepare else None,
         "maxSteps": max(1, min(int(max_steps), MAX_STEPS)),
         "createdAt": time.time(),
         "output": None,

@@ -178,7 +178,13 @@ export function ProspectTable({
                 size="sm"
                 variant="primary"
                 disabled={pending || !campaignId || selected.size > 25}
-                onClick={() => act(() => enrollCompaniesAction(ids, campaignId), (r) => (r.data.drafted ? "Enrolled. Drafts are on Today" : "Enrolled. They wait in the campaign until it launches"))}
+                onClick={() => act(() => enrollCompaniesAction(ids, campaignId), (r) =>
+                    r.data.waiting
+                      ? "Enrolled. Drafts follow once their recent LinkedIn posts are read"
+                      : r.data.drafted
+                        ? "Enrolled. Drafts are on Today"
+                        : "Enrolled. They wait in the campaign until it launches",
+                )}
               >
                 Enroll their people
               </Button>

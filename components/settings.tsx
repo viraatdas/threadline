@@ -197,7 +197,7 @@ function SendingForm({ settings }: { settings: Settings }) {
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
-  const number = (key: "dailyEmailLimit" | "dailyLinkedinLimit" | "inviteNoteLimit") => ({
+  const number = (key: "dailyEmailLimit" | "dailyLinkedinLimit" | "inviteNoteLimit" | "dailyActivityReads") => ({
     type: "number",
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: Number(event.target.value) }),
@@ -232,10 +232,13 @@ function SendingForm({ settings }: { settings: Settings }) {
           <Field label="Email signature" hint="Appended to every email exactly as written. For US commercial email, include a postal address.">
             <Textarea rows={3} value={form.signature} onChange={(event) => setForm({ ...form, signature: event.target.value })} />
           </Field>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Emails per 24h"><Input {...number("dailyEmailLimit")} min={0} max={200} /></Field>
             <Field label="LinkedIn actions per 24h"><Input {...number("dailyLinkedinLimit")} min={0} max={100} /></Field>
             <Field label="Invite note limit" hint="200 free, 300 Premium"><Input {...number("inviteNoteLimit")} min={0} max={300} /></Field>
+            <Field label="LinkedIn post reads per 24h" hint="Recent posts, read before drafting. 0 turns it off.">
+              <Input {...number("dailyActivityReads")} min={0} max={100} />
+            </Field>
           </div>
           <div>
             <Button type="submit" variant="primary" disabled={pending}>

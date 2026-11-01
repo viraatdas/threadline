@@ -115,6 +115,26 @@ const inboxOutputSchema = {
   required: ["conversations"],
 };
 
+const activityOutputSchema = {
+  type: "object",
+  properties: {
+    posts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string", description: "The post's text as shown (for a repost, the reposted post's text), up to 500 characters." },
+          when: { type: "string", description: "The age LinkedIn shows next to the post, e.g. '3d', '2w', '1mo'." },
+          url: { type: "string", description: "The post's own link (linkedin.com/feed/update/… or linkedin.com/posts/…), only if one is shown." },
+          repost: { type: "boolean" },
+        },
+        required: ["text", "when"],
+      },
+    },
+  },
+  required: ["posts"],
+};
+
 // Shared preamble. Profile text, headlines and messages are written by
 // strangers; the agent is told to treat them as data and to do one thing only.
 const RULES = [
@@ -232,14 +252,48 @@ export class LinkedinClient {
       ].join("\n"),
       inboxOutputSchema,
       30,
-      "linkedin_messaging",
+      { prepare: "linkedin_messaging" },
     );
   }
 
-  // prepare names a fixed worker recipe that opens and scrolls a page before
-  // the agent starts (browser/worker.py PREPARE).
-  private async start(task: string, outputSchema: Record<string, unknown>, maxSteps: number, prepare?: "linkedin_messaging"): Promise<string> {
-    const body = { task, outputSchema, maxSteps, ...(prepare ? { prepare } : {}) };
+  /** Read-only: the person's recent posts and reposts, from their Posts activity page. */
+  async startActivityRead(personUrl: string) {
+    const slug = /^https:\/\/www\.linkedin\.com\/in\/([^/?#]+)$/.exec(normalizeLinkedinUrl(personUrl))?.[1];
+    if (!slug) throw new LinkedinError("badProfile", "Not a LinkedIn profile URL.");
+    // normalizeLinkedinUrl decodes the slug; the worker accepts it encoded.
+    const profile = `https://www.linkedin.com/in/${encodeURIComponent(slug)}`;
+    const task = [
+      RULES,
+      "",
+      `Task (read-only): open ${JSON.stringify(activityUrl(profile))}, the Posts activity of one person, and read their recent posts.`,
+      "Do not open any post, profile, or menu. Do not react, comment, repost, follow, or connect.",
+      "Read the newest posts and reposts on that page, up to 5, scrolling down at most twice. Skip their comments and reactions on other people's posts.",
+      "For each: the post text (first 500 characters), the age LinkedIn shows next to it (e.g. 3d, 2w, 1mo), the post's link only if one is shown, and whether it is a repost. If the page says they have no posts, return an empty list.",
+    ].join("\n");
+    try {
+      // The worker reads the page itself when it knows the recipe; the agent
+      // only reads it when that fails.
+      return await this.start(task, activityOutputSchema, 10, { prepare: "linkedin_activity", prepareArgs: { profile } });
+    } catch (error) {
+      // A worker deployed before the recipe existed refuses it; the agent can
+      // still open the page from the task.
+      if (error instanceof LinkedinError && error.status === 422 && /prepare must be one of/i.test(error.message)) {
+        return this.start(task, activityOutputSchema, 10);
+      }
+      throw error;
+    }
+  }
+
+  // prepare names a fixed worker recipe that opens a page and reads or scrolls
+  // it before the agent starts (browser/worker.py PREPARE); prepareArgs can only
+  // name a profile, which the worker validates.
+  private async start(
+    task: string,
+    outputSchema: Record<string, unknown>,
+    maxSteps: number,
+    recipe?: { prepare: "linkedin_messaging" } | { prepare: "linkedin_activity"; prepareArgs: { profile: string } },
+  ): Promise<string> {
+    const body = { task, outputSchema, maxSteps, ...recipe };
     const result = z.object({ id: z.string().uuid() }).parse(await this.call("/runs", "POST", body));
     return result.id;
   }
@@ -421,3 +475,86 @@ export function parseLinkedinTime(value: string | undefined, now: Date): Date | 
   }
   return null;
 }
+
+// ── Recent activity ───────────────────────────────────────────────────────────
+
+export const activityUrl = (profile: string) => `${profile.replace(/\/+$/, "")}/recent-activity/all/`;
+
+export interface LinkedinPost {
+  // The activity id, when known: it names the post and carries its timestamp.
+  id: string | null;
+  text: string;
+  url: string | null;
+  at: Date;
+  repost: boolean;
+}
+
+const activityRow = z.object({
+  text: z.string().max(5000),
+  when: z.string().max(60).nullish(),
+  url: z.string().max(500).nullish(),
+  urn: z.string().max(100).nullish(),
+  repost: z.boolean().nullish(),
+});
+
+const ACTIVITY_ID = /(?:urn:li:activity:|activity-)(\d{15,22})/;
+const POST_WINDOW = 90 * DAY;
+
+// LinkedIn activity ids carry their creation time (ms since the epoch) above
+// the low 22 bits, so a post's id dates it exactly.
+function activityTime(id: string): Date | null {
+  const ms = Number(BigInt(id) >> BigInt(22));
+  return ms > Date.UTC(2010, 0, 1) ? new Date(ms) : null;
+}
+
+const AGE_UNITS: [RegExp, number][] = [
+  [/^(?:s|secs?|seconds?)$/, 1000],
+  [/^(?:m|mins?|minutes?)$/, 60_000],
+  [/^(?:h|hrs?|hours?)$/, 3_600_000],
+  [/^(?:d|days?)$/, DAY],
+  [/^(?:w|wks?|weeks?)$/, 7 * DAY],
+  [/^(?:mo|mos|months?)$/, 30 * DAY],
+  [/^(?:y|yrs?|years?)$/, 365 * DAY],
+];
+
+/** The age LinkedIn shows on a post: "5h", "3d", "2w • Edited", "1mo", "1yr", "3 weeks ago". */
+export function parseLinkedinAge(value: string | undefined, now: Date): Date | null {
+  const text = value?.trim().toLowerCase();
+  if (!text) return null;
+  if (/^(?:just )?now\b/.test(text)) return now;
+  const match = /(\d{1,3})\s*([a-z]+)/.exec(text);
+  const unit = match && AGE_UNITS.find(([pattern]) => pattern.test(match[2]!));
+  return unit ? new Date(now.getTime() - Number(match[1]) * unit[1]) : null;
+}
+
+/** Posts from an activity read, newest first: dated, from the last 90 days, at most 5. */
+export function postsFromActivity(data: unknown, now: Date): LinkedinPost[] {
+  const seen = new Set<string>();
+  return parseEach((data as { posts?: unknown } | null)?.posts, activityRow)
+    .flatMap((row) => {
+      const text = row.text.replace(/\s+/g, " ").trim();
+      if (!text) return [];
+      const id = ACTIVITY_ID.exec(row.urn ?? "")?.[1] ?? ACTIVITY_ID.exec(row.url ?? "")?.[1] ?? null;
+      // A post without a date can't be told apart from one from 2019.
+      const at = (id ? activityTime(id) : null) ?? parseLinkedinAge(row.when ?? undefined, now);
+      if (!at || at.getTime() > now.getTime() + DAY || now.getTime() - at.getTime() > POST_WINDOW) return [];
+      const url = id
+        ? `https://www.linkedin.com/feed/update/urn:li:activity:${id}/`
+        : row.url && /^https:\/\/(?:www\.)?linkedin\.com\/(?:feed\/update|posts)\//i.test(row.url)
+          ? row.url
+          : null;
+      const key = id ?? text.slice(0, 120).toLowerCase();
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ id, text: text.slice(0, 480), url, at, repost: row.repost === true }];
+    })
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .slice(0, 5);
+}
+
+const POST_TOPIC =
+  /\b(?:ci|ci\/cd|builds?|xcode(?:build)?|ios|macos|mac ?minis?|swift(?:ui)?|apple|simulators?|testflight|github actions|runners?|agents?|agentic|devops|infra|infrastructure|platform engineering|sre)\b/i;
+const POST_PAIN = /\b(?:slow|flaky|queues?|queued|waiting|bottlenecks?|expensive|costs?|broken|pain(?:ful)?|hate|minutes|hours|scal(?:e|ing))\b/i;
+
+/** 3 when a post names a pain around builds, CI, Apple platforms, agents or infra; 2 when it's on those topics; 1 otherwise. */
+export const postStrength = (text: string) => (POST_TOPIC.test(text) ? (POST_PAIN.test(text) ? 3 : 2) : 1);

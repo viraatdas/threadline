@@ -180,6 +180,7 @@ export async function draftStep(input: {
       rules[step.channel],
       `Today is ${today()}. Signals are dated. Only treat a post or launch as recent if it is from the last 90 days; if it is older, say "a while back" rather than implying it just happened, and never cite anything older than a year (open with what they are building now instead). The same goes for the hook.`,
       "Signals of kind web were found on the open web for this message, each with its source; prefer the freshest specific one as the opener.",
+      "Signals of kind linkedin are LinkedIn posts; the detail says who posted. Mention one only if this person wrote or reposted it, in a few words, without quoting it back.",
       crm?.persona
         ? `They are in the persona "${crm.persona.name}"${crm.persona.description ? `: ${clip(crm.persona.description, 300)}` : ""}. Speak to that situation.`
         : "",

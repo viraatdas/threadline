@@ -367,7 +367,7 @@ export async function launchCampaignAction(campaignId: string, launch: boolean) 
     const id = uuid.parse(campaignId);
     if (launch) return { ...(await launchCampaign(id)), enrolled: 0 };
     await getDatabase().update(campaigns).set({ active: false, updatedAt: new Date() }).where(eq(campaigns.id, id));
-    return { drafted: 0, heldBack: [] as string[], enrolled: 0 };
+    return { drafted: 0, heldBack: [] as string[], enrolled: 0, waiting: 0 };
   }, ["/", "/campaigns", "/campaigns/[id]", "/projects/[id]", "/people"]);
   return withHeldBack(result);
 }
