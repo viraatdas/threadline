@@ -46,6 +46,9 @@ export const settingsSchema = z.object({
   // LinkedIn profiles whose recent posts the worker reads before drafting, per
   // 24h; 0 turns reading off.
   dailyActivityReads: z.number().int().min(0).max(100),
+  // Verified-email lookups the hourly job makes in Apollo per day (one credit
+  // each) for the best deciders and champions; 0 turns them off.
+  dailyApolloLookups: z.number().int().min(0).max(500),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -72,6 +75,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyLinkedinLimit: 20,
   inviteNoteLimit: 200,
   dailyActivityReads: 25,
+  dailyApolloLookups: 25,
 };
 
 export const DEFAULT_CAMPAIGN = {

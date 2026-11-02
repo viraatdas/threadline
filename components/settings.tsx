@@ -197,7 +197,7 @@ function SendingForm({ settings }: { settings: Settings }) {
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value }),
   });
-  const number = (key: "dailyEmailLimit" | "dailyLinkedinLimit" | "inviteNoteLimit" | "dailyActivityReads") => ({
+  const number = (key: "dailyEmailLimit" | "dailyLinkedinLimit" | "inviteNoteLimit" | "dailyActivityReads" | "dailyApolloLookups") => ({
     type: "number",
     value: form[key],
     onChange: (event: { target: { value: string } }) => setForm({ ...form, [key]: Number(event.target.value) }),
@@ -238,6 +238,9 @@ function SendingForm({ settings }: { settings: Settings }) {
             <Field label="Invite note limit" hint="200 free, 300 Premium"><Input {...number("inviteNoteLimit")} min={0} max={300} /></Field>
             <Field label="LinkedIn post reads per 24h" hint="Recent posts, read before drafting. 0 turns it off.">
               <Input {...number("dailyActivityReads")} min={0} max={100} />
+            </Field>
+            <Field label="Apollo email lookups per day" hint="One Apollo credit each, for the best decision makers without an email. 0 turns it off.">
+              <Input {...number("dailyApolloLookups")} min={0} max={500} />
             </Field>
           </div>
           <div>

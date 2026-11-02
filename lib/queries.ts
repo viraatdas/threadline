@@ -499,6 +499,148 @@ export async function loadCampaign(id: string) {
 
 export type CampaignData = NonNullable<Awaited<ReturnType<typeof loadCampaign>>>;
 
+// ── Pipeline ───────────────────────────────────────────────────────────────────
+// One tracker for everyone enrolled or written to, in every project (or the
+// one in view): where each person stands, what was sent last, and what's next.
+
+export const PIPELINE_STATES = ["needs-you", "waiting", "in-sequence", "replied", "closed"] as const;
+export type PipelineState = (typeof PIPELINE_STATES)[number];
+
+export async function loadPipeline(projectId: string | null) {
+  const database = getDatabase();
+  const now = new Date();
+  const scope = fitScope(projectId, sql.raw(`"people"."company_id"`));
+  const rows = await database
+    .select({
+      person: {
+        id: people.id,
+        name: people.name,
+        title: people.title,
+        stage: people.stage,
+        closedReason: people.closedReason,
+        nextStep: people.nextStep,
+        nextStepAt: people.nextStepAt,
+        lastContactedAt: people.lastContactedAt,
+        repliedAt: people.repliedAt,
+        updatedAt: people.updatedAt,
+      },
+      company: { id: companies.id, name: companies.name },
+      campaign: { id: campaigns.id, name: campaigns.name, steps: campaigns.steps, active: campaigns.active },
+      project: { id: projects.id, name: projects.name },
+    })
+    .from(people)
+    .leftJoin(companies, eq(companies.id, people.companyId))
+    .leftJoin(campaigns, eq(campaigns.id, people.campaignId))
+    .leftJoin(projects, eq(projects.id, campaigns.projectId))
+    .where(
+      and(
+        or(isNotNull(people.campaignId), sql`${people.stage} <> 'new'`, isNotNull(people.lastContactedAt)),
+        projectId ? or(eq(campaigns.projectId, projectId), and(isNull(people.campaignId), scope.where())) : undefined,
+      ),
+    )
+    .orderBy(desc(sql`coalesce(${people.repliedAt}, ${people.lastContactedAt}, ${people.updatedAt})`))
+    .limit(500);
+
+  const ids = rows.map((row) => row.person.id);
+  const history = ids.length
+    ? await database
+        .select({
+          personId: messages.personId,
+          channel: messages.channel,
+          direction: messages.direction,
+          status: messages.status,
+          step: messages.step,
+          dueAt: messages.dueAt,
+          sentAt: messages.sentAt,
+        })
+        .from(messages)
+        .where(and(inArray(messages.personId, ids), sql`${messages.status} <> 'skipped'`))
+        .orderBy(asc(messages.createdAt))
+    : [];
+  const byPerson = new Map<string, typeof history>();
+  for (const message of history) byPerson.set(message.personId, [...(byPerson.get(message.personId) ?? []), message]);
+
+  const items = rows.map(({ person, company, campaign, project }) => {
+    const own = byPerson.get(person.id) ?? [];
+    const sent = own.filter((message) => message.direction === "out" && message.status === "sent");
+    const last = sent.at(-1) ?? null;
+    const onToday = own.find(
+      (message) => message.direction === "out" && (message.status === "failed" || (message.status === "draft" && (!message.dueAt || message.dueAt <= now))),
+    );
+    const sending = own.some((message) => message.direction === "out" && message.status === "sending");
+    const steps = campaign?.id ? campaign.steps : [];
+    const next = person.stage === "active" ? steps[person.nextStep] : undefined;
+    const state: PipelineState =
+      person.stage === "replied" || person.stage === "meeting"
+        ? person.stage === "replied" || onToday
+          ? "needs-you"
+          : "replied"
+        : person.stage === "closed" || person.stage === "new"
+          ? "closed"
+          : onToday
+            ? "needs-you"
+            : !sent.length && !sending
+              ? "waiting"
+              : "in-sequence";
+    // What the row says, in the owner's words.
+    const status =
+      person.stage === "replied"
+        ? "Replied"
+        : person.stage === "meeting"
+          ? "Meeting"
+          : person.stage === "closed"
+            ? person.closedReason === "no_reply"
+              ? "No reply"
+              : person.closedReason === "owner"
+                ? "Stopped"
+                : "Closed"
+            : person.stage === "new"
+              ? "Stopped"
+              : onToday
+                ? onToday.status === "failed"
+                  ? "Send failed: retry on Today"
+                  : "Draft on Today"
+                : sending
+                  ? "Sending on LinkedIn"
+                  : !sent.length && campaign?.id && !campaign.active
+                    ? "Waits for launch"
+                    : sent.length
+                      ? `${sent.length} sent`
+                      : "Being drafted";
+    return {
+      person,
+      company: company?.id ? company : null,
+      campaign: campaign?.id ? { id: campaign.id, name: campaign.name, steps: campaign.steps.length, active: campaign.active } : null,
+      project: project?.id ? project : null,
+      state,
+      status,
+      sent: sent.length,
+      last: last ? { channel: last.channel, at: last.sentAt } : null,
+      next: next && person.stage === "active" && state !== "needs-you" ? { channel: next.channel, at: person.nextStepAt } : null,
+    };
+  });
+
+  const counts = Object.fromEntries(PIPELINE_STATES.map((state) => [state, items.filter((item) => item.state === state).length])) as Record<
+    PipelineState,
+    number
+  >;
+  // Per project: how far its outreach has got.
+  const projectNames = [...new Set(items.map((item) => item.project?.name ?? "No campaign"))];
+  const byProject = projectNames.map((name) => {
+    const mine = items.filter((item) => (item.project?.name ?? "No campaign") === name);
+    return {
+      name,
+      enrolled: mine.length,
+      contacted: mine.filter((item) => item.sent > 0).length,
+      replied: mine.filter((item) => item.person.stage === "replied" || item.person.stage === "meeting" || item.person.repliedAt).length,
+      meetings: mine.filter((item) => item.person.stage === "meeting").length,
+    };
+  });
+  return { items, counts, byProject };
+}
+
+export type PipelineData = Awaited<ReturnType<typeof loadPipeline>>;
+
 export async function loadCampaigns(projectId: string | null = null) {
   await ensureDefaults();
   const database = getDatabase();

@@ -1564,12 +1564,12 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
 // Between visits the hourly job sources companies into each category from its
 // audience, researches them, looks up size and funding for good fits, finds
 // people at those with nobody to write to (YC founder pages, Apollo search and
-// a web search; LinkedIn searches stay on the owner's click) and looks up a
-// few verified emails for the best-ranked deciders and champions. Bounded per
-// run and per day. It never enrolls or contacts anyone.
+// a web search; LinkedIn searches stay on the owner's click) and looks up
+// verified emails for the best-ranked deciders and champions
+// (settings.dailyApolloLookups a day). Bounded per run and per day. It never
+// enrolls or contacts anyone.
 const RESEARCH_PER_RUN = 8;
 const PEOPLE_PER_RUN = 4;
-const APOLLO_LOOKUPS_PER_DAY = 10;
 const APOLLO_COMPANIES_PER_DAY = 10;
 
 export async function fillPipeline(deadline: number) {
@@ -1666,8 +1666,9 @@ export async function fillPipeline(deadline: number) {
     }
   }
 
+  const lookupsPerDay = (await loadSettings()).dailyApolloLookups;
   let lookups = state.apolloLookups?.day === today ? state.apolloLookups.count : 0;
-  if (lookups < APOLLO_LOOKUPS_PER_DAY && inTime() && apolloKey) {
+  if (lookups < lookupsPerDay && inTime() && apolloKey) {
     const candidates = await database
       .select({ person: people, company: companies })
       .from(people)
@@ -1691,7 +1692,7 @@ export async function fillPipeline(deadline: number) {
       .filter((row) => row.rank.stakeholder === "decider" || row.rank.stakeholder === "champion")
       .sort((a, b) => b.rank.score - a.rank.score);
     for (const { id } of best) {
-      if (lookups >= APOLLO_LOOKUPS_PER_DAY || !inTime()) break;
+      if (lookups >= lookupsPerDay || !inTime()) break;
       lookups += 1;
       await saveRuntimeState({ apolloLookups: { day: today, count: lookups } });
       try {

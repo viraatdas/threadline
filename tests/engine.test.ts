@@ -1274,6 +1274,59 @@ describe("finding people", () => {
   });
 });
 
+describe("pipeline", () => {
+  it("tracks where everyone enrolled stands, in their campaign's project", async () => {
+    const [project] = await db
+      .insert(schema.projects)
+      .values({ name: "Pipeline test", url: "https://pipeline.dev", pitch: "x", icp: "x" })
+      .returning();
+    const [company] = await db.insert(schema.companies).values({ name: "Pipe Co", domain: "pipe.dev", source: "manual" }).returning();
+    await db.insert(schema.fits).values({ companyId: company!.id, projectId: project!.id, score: 80 });
+    const [waiting, drafted] = await db
+      .insert(schema.people)
+      .values(
+        ["Wren Waits", "Dov Drafted"].map((name) => ({
+          companyId: company!.id,
+          name,
+          title: "CTO",
+          email: `${name.split(" ")[0]!.toLowerCase()}@pipe.dev`,
+          emailStatus: "found" as const,
+          source: "manual",
+        })),
+      )
+      .returning();
+    const steps = [
+      { channel: "email" as const, waitDays: 0, guidance: "" },
+      { channel: "email" as const, waitDays: 3, guidance: "" },
+    ];
+    const [staged, live] = await db
+      .insert(schema.campaigns)
+      .values([
+        { projectId: project!.id, name: "Staged", angle: "x", active: false, steps },
+        { projectId: project!.id, name: "Live", angle: "x", active: true, steps },
+      ])
+      .returning();
+    await engine.enroll([waiting!.id], staged!.id);
+    await engine.enroll([drafted!.id], live!.id);
+    const item = (data: Awaited<ReturnType<typeof queries.loadPipeline>>, id: string) => data.items.find((row) => row.person.id === id);
+
+    const before = await queries.loadPipeline(project!.id);
+    expect(before.items).toHaveLength(2);
+    expect(item(before, waiting!.id)).toMatchObject({ state: "waiting", status: "Waits for launch", next: { channel: "email" } });
+    expect(item(before, drafted!.id)).toMatchObject({ state: "needs-you", status: "Draft on Today", next: null });
+
+    const [draft] = await draftsFor(drafted!.id);
+    await engine.sendMessage(draft!.id);
+    const after = await queries.loadPipeline(project!.id);
+    expect(item(after, drafted!.id)).toMatchObject({ state: "in-sequence", status: "1 sent", sent: 1, last: { channel: "email" }, next: { channel: "email" } });
+    expect(after.counts).toMatchObject({ "needs-you": 0, waiting: 1, "in-sequence": 1 });
+    expect(after.byProject).toEqual([{ name: "Pipeline test", enrolled: 2, contacted: 1, replied: 0, meetings: 0 }]);
+    // Another project's tracker doesn't list them; every project's does.
+    expect((await queries.loadPipeline(await firstProjectId())).items.map((row) => row.person.id)).not.toContain(drafted!.id);
+    expect((await queries.loadPipeline(null)).items.map((row) => row.person.id)).toContain(drafted!.id);
+  });
+});
+
 describe("LinkedIn activity", () => {
   const DAY = 86_400_000;
   // A LinkedIn activity id carries its creation time above the low 22 bits.

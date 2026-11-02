@@ -69,7 +69,7 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
 | `lib/queries.ts` | Read-side loaders for each page, each taking the project in view (null = all); `loadProspects` returns companies as accounts (firmographics, where they stand, top 3 key stakeholders: deciders first, then champions, by rank); `loadProjects`/`loadProject` give each project its categories (with counts) and campaigns; `loadPeople` ranks everyone and computes reply rates by role/channel/campaign. Rows carry every project the company is in (`fits` / `projects`) so the UI can say "Also in Libra" or "Libra: <campaign>"; People has an "In several projects" view. |
 | `lib/rank.ts` | Client-safe person ranking, stakeholder roles and reply-rate lifts. |
 | `lib/store.ts` | Settings, runtime state, sealed connections, API keys (DB first, env fallback). |
-| `app/(app)/` | Pages: Today (`/`), Find, Projects (`/projects`; `[id]`: the product pitch, its categories with counts, its campaigns), categories (`/categories/[id]`: that category's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by category; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Campaigns (+ `[id]`: launch/pause, a preview of every step for one person, members, best candidates from its personas), Settings (sender and limits); `actions.ts` holds every mutation. The nav shows Projects; categories and prospects sit under it. |
+| `app/(app)/` | Pages: Today (`/`), Find, Projects (`/projects`; `[id]`: the product pitch, its categories with counts, its campaigns), categories (`/categories/[id]`: that category's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by category; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Pipeline (`loadPipeline`: everyone enrolled or written to, in the project in view or all of them, with where they stand, last send and next step; "Needs you" = a draft on Today or a reply), Campaigns (+ `[id]`: launch/pause, a preview of every step for one person, members, best candidates from its personas, at most 2 per company, and Find people), Settings (sender and limits); `actions.ts` holds every mutation. The nav shows Projects; categories and prospects sit under it. |
 | `app/api/` | Auth, `integrations/gmail/{connect,callback}`, `cron` (daily refresh), `import` (CLI push; `?category=<name or id>` files companies under a persona, `?project=<name or id>` in a project; neither = the first project), `linkedin/login/screen` (frames of the worker's sign-in view, owner only). |
 | `browser/` | The self-hosted LinkedIn browser: open-source browser-use + Chromium under Xvfb on Fly (`threadline-browser`). Starlette API (`/runs`, `/status`, `/login*` sign-in view, `DELETE /session`), one run at a time, browser profile on a volume. Chromium exits only through Tailscale (SOCKS5 → the owner's exit node). Deploy with `fly deploy` from `browser/`. |
 | `components/` | One client component per page + `ui.tsx` primitives + `shell/`. |
@@ -145,7 +145,8 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    doesn't know is stamped `metadata.apolloUnknown` and not asked again), find
    people (YC + Apollo + web search, no LinkedIn) for up to 4 companies scoring 60+
    with no decider or champion to email or LinkedIn (`companiesShortOfPeople`),
-   and look up Apollo emails for the best deciders/champions (10/day,
+   and look up Apollo emails for the best deciders/champions
+   (`settings.dailyApolloLookups`, default 25,
    `runtime.apolloLookups`). Never enrolls or sends. Counts land in
    `runtime.lastFill`, shown on People.
 
