@@ -326,6 +326,8 @@ export async function loadPeople(filters: {
   categoryIds?: string[] | undefined;
   // Rank reach as a campaign starting on this channel would.
   opensWith?: Channel | undefined;
+  // At most this many from one company, best first.
+  perCompany?: number;
   limit?: number;
 }) {
   const database = getDatabase();
@@ -406,7 +408,17 @@ export async function loadPeople(filters: {
           ? () => 0
           : (a, b) => b.rank.score - a.rank.score,
   );
-  return { view, rows: ranked.slice(0, filters.limit ?? 300), total: ranked.length, learning };
+  const perCompany = filters.perCompany;
+  const counts = new Map<string, number>();
+  const kept = perCompany
+    ? ranked.filter((row) => {
+        if (!row.company) return true;
+        const seen = counts.get(row.company.id) ?? 0;
+        counts.set(row.company.id, seen + 1);
+        return seen < perCompany;
+      })
+    : ranked;
+  return { view, rows: kept.slice(0, filters.limit ?? 300), total: ranked.length, learning };
 }
 
 export type PeopleData = Awaited<ReturnType<typeof loadPeople>>;
@@ -468,6 +480,8 @@ export async function loadCampaign(id: string) {
       projectId: campaign.projectId,
       view: "best",
       limit: 15,
+      // Two VPs from one company is plenty to start; the rest are on People.
+      perCompany: 2,
       categoryIds: sourcing.map((category) => category.id),
       opensWith: campaign.steps[0]?.channel,
     }),

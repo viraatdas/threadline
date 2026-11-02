@@ -247,11 +247,12 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   for (const person of everyone) {
     let email = person.email;
     let emailStatus = person.emailStatus;
-    // Only a full name at a small company is worth guessing from: Apollo's
-    // search gives first names only (its lookup by id finds the real
-    // address), and first@ at a large company reaches the wrong person.
-    const small = !company.teamSize || company.teamSize <= 50;
-    if (!email && company.domain && acceptsMail && small && !person.apolloId && person.name.trim().split(/\s+/).length >= 2) {
+    // Only a full name at a company known to be small is worth guessing
+    // from: Apollo's search gives first names only (its lookup by id finds
+    // the real address), LinkedIn shows some as "Jeff C.", and first@ at a
+    // large company (or one whose size nobody knows) reaches the wrong person.
+    const small = company.teamSize !== null && company.teamSize <= 50;
+    if (!email && company.domain && acceptsMail && small && !person.apolloId && fullName(person.name)) {
       const guessed = guessEmail(person.name, company.domain);
       if (guessed) {
         email = guessed;
@@ -264,6 +265,12 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   }
   return { found: found.length, added, notes };
 }
+
+// A first and last name, not "Jeff" or "Jeff C.".
+const fullName = (name: string) => {
+  const parts = name.trim().split(/\s+/);
+  return parts.length >= 2 && parts.at(-1)!.replace(/\./g, "").length >= 2;
+};
 
 function dedupePeople(found: FoundPerson[]) {
   const seen = new Map<string, FoundPerson>();
@@ -298,10 +305,15 @@ function fullNameFor<T extends { name: string; title?: string | null | undefined
 }
 
 // Someone on file by first name only (an Apollo search result) becomes the
-// full name a search just found for them, so they stay one person.
+// full name a search just found for them, and Apollo's "Jane" is the "Jane
+// Doe" already on file, so each stays one person.
 async function completeFirstNames(companyId: string, found: FoundPerson[]) {
   const database = getDatabase();
   const onFile = await database.select({ id: people.id, name: people.name, title: people.title }).from(people).where(eq(people.companyId, companyId));
+  for (const short of found.filter((person) => !/\s/.test(person.name.trim()))) {
+    const full = fullNameFor(short, onFile);
+    if (full) short.name = full.name;
+  }
   const names = new Set(onFile.map((person) => person.name.trim().toLowerCase()));
   for (const short of onFile.filter((person) => !/\s/.test(person.name.trim()))) {
     const full = fullNameFor(short, found);

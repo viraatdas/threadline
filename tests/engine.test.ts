@@ -1183,13 +1183,41 @@ describe("finding people", () => {
     expect(after!.metadata).toHaveProperty("webPeopleSearchedAt");
   });
 
-  it("doesn't guess first@ at a large company", async () => {
+  it("files Apollo's first name under the full name a web search put on file", async () => {
+    const { company } = await setup();
+    const known = await company("Known", 90);
+    const [kim] = await db
+      .insert(schema.people)
+      .values({ companyId: known.id, name: "Kim Park", title: "Chief Technology Officer", linkedinUrl: `https://www.linkedin.com/in/kim-park-${n}`, source: "find-people" })
+      .returning();
+    harness.apolloPeople = [{ name: "Kim", title: "CTO", apolloId: "ddddddddddddddddddddddd1", apolloHasEmail: true }];
+    process.env.APOLLO_API_KEY = "test-key";
+    await engine.findPeopleForCompany(known.id, { linkedin: false });
+    expect(await staffOf(known.id)).toEqual([
+      expect.objectContaining({ id: kim!.id, name: "Kim Park", metadata: expect.objectContaining({ apolloId: "ddddddddddddddddddddddd1" }) }),
+    ]);
+  });
+
+  it("guesses first@ only at a company known to be small, and only from a last name", async () => {
     const { company } = await setup({ teamSize: 400 });
     const big = await company("Bigco", 90);
+    const unsized = await company("Unsized", 90);
+    await db.update(schema.companies).set({ teamSize: null }).where(eq(schema.companies.id, unsized.id));
+    const small = await company("Smallco", 90);
+    await db.update(schema.companies).set({ teamSize: 12 }).where(eq(schema.companies.id, small.id));
     harness.webPeople[big.name] = [{ name: "Hana Lee", title: "Director of Mobile", linkedinUrl: null }];
+    harness.webPeople[unsized.name] = [{ name: "Ivo Kurz", title: "CTO", linkedinUrl: null }];
+    harness.webPeople[small.name] = [
+      { name: "Jeff C.", title: "VP Engineering", linkedinUrl: `https://www.linkedin.com/in/jeff-c-${n}` },
+      { name: "Lia Moss", title: "CTO", linkedinUrl: null },
+    ];
     harness.acceptsMail = true;
-    await engine.findPeopleForCompany(big.id, { linkedin: false });
+    for (const { id } of [big, unsized, small]) await engine.findPeopleForCompany(id, { linkedin: false });
     expect(await staffOf(big.id)).toEqual([expect.objectContaining({ name: "Hana Lee", email: null })]);
+    expect(await staffOf(unsized.id)).toEqual([expect.objectContaining({ name: "Ivo Kurz", email: null })]);
+    const smallStaff = await staffOf(small.id);
+    expect(smallStaff.find((row) => row.name === "Jeff C.")).toMatchObject({ email: null });
+    expect(smallStaff.find((row) => row.name === "Lia Moss")).toMatchObject({ email: `lia@smallco${n}.dev`, emailStatus: "guessed" });
   });
 
   it("searches a campaign's good fits that have nobody its first step reaches, best first, once a month", async () => {

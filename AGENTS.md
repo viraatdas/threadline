@@ -97,8 +97,8 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    connected, only when <2 found). Apollo's first-name-only "Jane" and the
    web's "Jane Doe" in the same kind of role become one person
    (`dedupePeople`, `completeFirstNames`). Missing emails get a
-   `first@domain` guess (full names at companies of ≤50 with MX only), marked
-   `guessed`. A campaign's **Find people** (`findPeopleForCampaign`) runs this
+   `first@domain` guess (a real last name, not "Jeff C.", at a company known
+   to have ≤50 people, with MX), marked `guessed`. A campaign's **Find people** (`findPeopleForCampaign`) runs this
    for its good fits (60+, its personas' or its project's) that have no
    decider or champion its first step reaches (`companiesShortOfPeople`;
    each company at most once a month), best fit first, then for an
