@@ -7,7 +7,17 @@ import { toast } from "sonner";
 
 import { includeAnywayAction, redraftAction, refreshAction, sendAction, skipAction, updatePersonAction } from "@/app/(app)/actions";
 import { Button, Empty, Input, Section, Status, Textarea, relativeTime } from "@/components/ui";
-import { CHANNEL_LABELS, describeInTouch, LINKEDIN_CHANNELS, readInTouch, readSources, SIGNAL_LABELS, type DraftSource } from "@/lib/domain";
+import {
+  CHANNEL_LABELS,
+  describeInTouch,
+  LINKEDIN_CHANNELS,
+  readInTouch,
+  readSources,
+  REPLY_INTENT_LABELS,
+  SIGNAL_LABELS,
+  type DraftSource,
+  type ReplyIntent,
+} from "@/lib/domain";
 import type { TodayData } from "@/lib/queries";
 
 export function Today({ data }: { data: TodayData }) {
@@ -321,6 +331,9 @@ export function SourceList({ sources }: { sources: DraftSource[] }) {
   );
 }
 
+const intentLabel = (intent: unknown) =>
+  typeof intent === "string" && intent in REPLY_INTENT_LABELS && intent !== "other" ? REPLY_INTENT_LABELS[intent as ReplyIntent] : null;
+
 function ReplyRow({ reply }: { reply: TodayData["replies"][number] }) {
   const [pending, startTransition] = useTransition();
   const [done, setDone] = useState<string | null>(null);
@@ -343,7 +356,15 @@ function ReplyRow({ reply }: { reply: TodayData["replies"][number] }) {
           ) : null}
           <span className="ml-2 text-[12px] font-normal text-ink-faint">{relativeTime(reply.message.sentAt)}</span>
         </p>
+        {intentLabel(reply.message.metadata.intent) ? (
+          <p className="mt-1">
+            <Status tone="blue">{intentLabel(reply.message.metadata.intent)}</Status>
+          </p>
+        ) : null}
         <p className="mt-1 line-clamp-3 max-w-3xl text-[13px] leading-6 text-ink-muted">{reply.message.body || "(no preview)"}</p>
+        <Link href={`/pipeline/${reply.person.id}`} className="mt-1 inline-block text-[12px] font-medium text-accent-strong hover:underline">
+          Read and reply →
+        </Link>
       </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         {done ? (

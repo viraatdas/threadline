@@ -24,7 +24,9 @@ import {
   researchCompanyById,
   revealEmail,
   sendMessage,
+  sendReply,
   skipMessage,
+  suggestReply,
   stopSequence,
   type SendOutcome,
 } from "@/lib/engine";
@@ -428,6 +430,25 @@ export async function launchCampaignAction(campaignId: string, launch: boolean) 
 // first step reaches. Stops in time to answer within the page's 300s.
 export async function findCampaignPeopleAction(campaignId: string) {
   return run(() => findPeopleForCampaign(uuid.parse(campaignId), Date.now() + 200_000), ["/campaigns/[id]", "/people"]);
+}
+
+// A conversation's composer: a suggested answer (nothing saved), and the
+// owner's Send, which goes through sendMessage like every other message.
+const replyChannel = z.enum(["email", "linkedin_message", "x_dm"]);
+
+export async function suggestReplyAction(personId: string, channel: string) {
+  return run(() => suggestReply(uuid.parse(personId), replyChannel.parse(channel)));
+}
+
+export async function sendReplyAction(personId: string, input: { channel: string; body: string }) {
+  return run(
+    () =>
+      sendReply(uuid.parse(personId), {
+        channel: replyChannel.parse(input.channel),
+        body: z.string().trim().min(1, "Write a reply first.").max(5000).parse(input.body),
+      }),
+    ["/", "/pipeline", "/pipeline/[id]"],
+  );
 }
 
 // What the campaign would send one person, every step, without saving or

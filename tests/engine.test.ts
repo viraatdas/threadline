@@ -14,7 +14,7 @@ import { readSources } from "@/lib/domain";
 const harness = vi.hoisted(() => ({
   db: undefined as unknown,
   sent: [] as Record<string, unknown>[],
-  reply: null as null | { at: Date; snippet: string; from: string; bounced: boolean },
+  reply: null as null | { at: Date; snippet: string; from: string; bounced: boolean; threadId?: string },
   replyFrom: "extra@acme.dev",
   linkedinStarts: [] as Record<string, unknown>[],
   linkedinOutcome: { status: "completed", data: null } as Record<string, unknown>,
@@ -38,6 +38,9 @@ const harness = vi.hoisted(() => ({
   webPeopleSearches: [] as string[],
   apolloTitles: [] as (string[] | undefined)[],
   acceptsMail: false,
+  // What a reply is read as, and the Gmail threads a conversation shows.
+  replyIntent: "interested" as string,
+  threads: {} as Record<string, { id: string; threadId: string; at: Date; from: string; fromUs: boolean; subject: string; messageId: string | null; text: string }[]>,
   // LinkedIn activity reads: off unless a test turns the worker on for them.
   activityOn: false,
   activityStarts: [] as string[],
@@ -69,6 +72,8 @@ vi.mock("@/lib/ai", () => ({
     harness.webSearches += 1;
     return harness.webFindings;
   },
+  classifyReply: async () => harness.replyIntent,
+  draftReply: async () => "Happy to show you. Does Tuesday work?",
   findPeopleOnWeb: async (input: { company: { name: string } }) => {
     harness.webPeopleSearches.push(input.company.name);
     return harness.webPeople[input.company.name] ?? [];
@@ -92,7 +97,9 @@ vi.mock("@/lib/gmail", () => ({
         const last = Math.max(...threads.map((thread) => thread.at.getTime()));
         return { threads: threads.length, lastAt: threads.length ? new Date(last) : null };
       },
-      findReply: async (input: { email?: string | null }) => (input.email === harness.replyFrom ? harness.reply : null),
+      findReply: async (input: { email?: string | null; since: Date }) =>
+        input.email === harness.replyFrom && harness.reply && harness.reply.at >= input.since ? harness.reply : null,
+      readThread: async (threadId: string) => harness.threads[threadId] ?? [],
       verify: async () => {
         if (harness.gmailDown) throw new Error("Gmail API request failed (HTTP 401).");
       },
@@ -1271,6 +1278,90 @@ describe("finding people", () => {
     const staff = await staffOf(mailer.id);
     expect(staff.find((row) => row.name === "Mo Fullname")).toMatchObject({ email: `mo@mailer${n}.dev`, emailStatus: "found" });
     expect(staff.find((row) => row.name === "Ned")).toMatchObject({ email: null });
+  });
+});
+
+describe("conversations", () => {
+  let n = 0;
+  // Someone who got our first email in thread-c<n>.
+  async function setup() {
+    n += 1;
+    const email = `cleo${n}@talk.dev`;
+    const [company] = await db.insert(schema.companies).values({ name: `Talk Co ${n}`, domain: `talk${n}.dev`, source: "manual" }).returning();
+    const [someone] = await db
+      .insert(schema.people)
+      .values({ companyId: company!.id, name: `Cleo Talker${n}`, title: "CTO", email, emailStatus: "found", source: "manual", stage: "active", campaignId, nextStep: 1, nextStepAt: new Date(Date.now() + 86_400_000), lastContactedAt: new Date(Date.now() - 3 * 3600_000) })
+      .returning();
+    const threadId = `thread-c${n}`;
+    await db.insert(schema.messages).values({ personId: someone!.id, campaignId, step: 0, channel: "email", status: "sent", subject: "mac ci at talk", body: "first", sentAt: new Date(Date.now() - 3 * 3600_000), threadId });
+    harness.replyFrom = email;
+    return { person: someone!, threadId, email };
+  }
+  const reload = async (id: string) => (await db.select().from(schema.people).where(eq(schema.people.id, id)))[0]!;
+
+  afterEach(() => {
+    harness.reply = null;
+    harness.replyFrom = "extra@acme.dev";
+    harness.replyIntent = "interested";
+    harness.threads = {};
+  });
+
+  it("reads what a reply means, answers it in the same Gmail thread, and tracks whose turn it is", async () => {
+    const { person: cleo, threadId, email } = await setup();
+    const repliedAt = new Date(Date.now() - 3600_000);
+    harness.reply = { at: repliedAt, snippet: "Interesting, how does billing work?", from: `Cleo <${email}>`, bounced: false, threadId };
+    await engine.refresh();
+    const replied = await reload(cleo.id);
+    expect(replied).toMatchObject({ stage: "replied", metadata: expect.objectContaining({ conversation: { lastFrom: "them", lastAt: repliedAt.toISOString(), intent: "interested" } }) });
+    const [inbound] = await db.select().from(schema.messages).where(and(eq(schema.messages.personId, cleo.id), eq(schema.messages.direction, "in")));
+    expect(inbound).toMatchObject({ threadId, metadata: { intent: "interested" } });
+    expect((await queries.loadToday()).replies.map((reply) => reply.person.id)).toContain(cleo.id);
+
+    // The conversation shows Gmail's thread, and a reply goes into it.
+    harness.threads[threadId] = [
+      { id: "g1", threadId, at: new Date(Date.now() - 3 * 3600_000), from: "Viraat <owner@exla.ai>", fromUs: true, subject: "mac ci at talk", messageId: "<ours@mail.gmail.com>", text: "first" },
+      { id: "g2", threadId, at: repliedAt, from: `Cleo <${email}>`, fromUs: false, subject: "Re: mac ci at talk", messageId: "<theirs@talk.dev>", text: "Interesting, how does billing work?" },
+    ];
+    const conversation = (await engine.loadConversation(cleo.id))!;
+    expect(conversation.entries.map((entry) => [entry.from, entry.text, entry.intent])).toEqual([
+      ["us", "first", null],
+      ["them", "Interesting, how does billing work?", "interested"],
+    ]);
+    expect(conversation.emailTarget).toEqual({ threadId, inReplyTo: "<theirs@talk.dev>", subject: "Re: mac ci at talk" });
+    expect(await engine.suggestReply(cleo.id, "email")).toBe("Happy to show you. Does Tuesday work?");
+
+    const sentBefore = harness.sent.length;
+    const { outcome } = await engine.sendReply(cleo.id, { channel: "email", body: "Per second, $0.78/hr. Want a quick call?" });
+    expect(outcome).toEqual({ status: "sent" });
+    expect(harness.sent.slice(sentBefore)).toEqual([
+      expect.objectContaining({ to: email, threadId, inReplyTo: "<theirs@talk.dev>", subject: "Re: mac ci at talk" }),
+    ]);
+    const answered = await reload(cleo.id);
+    // Still a conversation, now waiting on them; the sequence didn't move.
+    expect(answered).toMatchObject({ stage: "replied", nextStep: 1, metadata: expect.objectContaining({ conversation: expect.objectContaining({ lastFrom: "us" }) }) });
+    expect((await queries.loadToday()).replies.map((reply) => reply.person.id)).not.toContain(cleo.id);
+    const tracked = (await queries.loadPipeline(null)).items.find((item) => item.person.id === cleo.id);
+    expect(tracked).toMatchObject({ state: "replied", status: "Waiting on them" });
+
+    // They write again: the next check sees it and it's their turn.
+    harness.reply = { at: new Date(Date.now() + 5000), snippet: "Tuesday works", from: `Cleo <${email}>`, bounced: false, threadId };
+    await engine.refresh();
+    expect((await reload(cleo.id)).metadata).toMatchObject({ conversation: expect.objectContaining({ lastFrom: "them" }) });
+    expect((await queries.loadPipeline(null)).items.find((item) => item.person.id === cleo.id)).toMatchObject({
+      state: "needs-you",
+      status: "Needs your reply · Interested",
+    });
+  });
+
+  it("closes someone who asks to unsubscribe, and won't send them anything more", async () => {
+    const { person: cleo, threadId, email } = await setup();
+    harness.replyIntent = "unsubscribe";
+    harness.reply = { at: new Date(Date.now() - 60_000), snippet: "Please remove me from your list", from: `Cleo <${email}>`, bounced: false, threadId };
+    await engine.refresh();
+    expect(await reload(cleo.id)).toMatchObject({ stage: "closed", closedReason: "unsubscribed" });
+    const sentBefore = harness.sent.length;
+    expect((await engine.sendReply(cleo.id, { channel: "email", body: "Sorry!" })).outcome).toMatchObject({ status: "skipped" });
+    expect(harness.sent).toHaveLength(sentBefore);
   });
 });
 

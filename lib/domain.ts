@@ -178,6 +178,52 @@ export function readSources(metadata: Record<string, unknown>): DraftSource[] {
   return parsed.success ? parsed.data.map((source) => ({ ...source, url: source.url && /^https?:\/\//i.test(source.url) ? source.url : null })) : [];
 }
 
+// ── Conversations ──────────────────────────────────────────────────────────
+// What a reply means, read by the model when it arrives, so the owner sees at a
+// glance who to answer first. Only "unsubscribe" acts on its own (it closes the
+// person); everything else is a label and a suggestion.
+export const REPLY_INTENTS = ["interested", "question", "not_now", "not_interested", "out_of_office", "unsubscribe", "referral", "other"] as const;
+export type ReplyIntent = (typeof REPLY_INTENTS)[number];
+
+export const REPLY_INTENT_LABELS: Record<ReplyIntent, string> = {
+  interested: "Interested",
+  question: "Has a question",
+  not_now: "Not now",
+  not_interested: "Not interested",
+  out_of_office: "Out of office",
+  unsubscribe: "Unsubscribe",
+  referral: "Pointed to someone else",
+  other: "Replied",
+};
+
+// Who wrote last once someone has replied: them (the owner owes an answer) or
+// us (waiting on them). Kept on people.metadata.conversation.
+const conversationSchema = z.object({
+  lastFrom: z.enum(["them", "us"]),
+  lastAt: z.string(),
+  intent: z.enum(REPLY_INTENTS).optional(),
+});
+export type Conversation = z.infer<typeof conversationSchema>;
+
+export function readConversation(metadata: Record<string, unknown>): Conversation | null {
+  const parsed = conversationSchema.safeParse(metadata.conversation);
+  return parsed.success ? parsed.data : null;
+}
+
+// How an owner's reply from a conversation is sent: into this Gmail thread,
+// answering this message. Stored on the outbound message's metadata.reply.
+const replyTargetSchema = z.object({
+  threadId: z.string().max(200).optional(),
+  inReplyTo: z.string().max(500).optional(),
+  subject: z.string().max(300).optional(),
+});
+export type ReplyTarget = z.infer<typeof replyTargetSchema>;
+
+export function readReplyTarget(metadata: Record<string, unknown>): ReplyTarget | null {
+  const parsed = replyTargetSchema.safeParse(metadata.reply);
+  return parsed.success ? parsed.data : null;
+}
+
 export const SIGNAL_LABELS: Record<string, string> = {
   x: "X post",
   web: "Web",

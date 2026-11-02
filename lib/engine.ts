@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { draftStep, findPeopleOnWeb, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
+import { classifyReply, draftReply, draftStep, findPeopleOnWeb, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
 import { getDatabase } from "@/lib/db/client";
 import {
   campaigns,
@@ -21,7 +21,21 @@ import {
   type Message,
   type Person,
 } from "@/lib/db/schema";
-import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type DraftSource, type InTouch, type Product } from "@/lib/domain";
+import {
+  CHANNEL_LABELS,
+  describeFunding,
+  describeInTouch,
+  LINKEDIN_CHANNELS,
+  readConversation,
+  readInTouch,
+  readReplyTarget,
+  type Channel,
+  type Conversation,
+  type DraftSource,
+  type ReplyTarget,
+  type InTouch,
+  type Product,
+} from "@/lib/domain";
 import { companiesShortOfPeople, fileCompanies, FIT_FOR_PEOPLE, fitView, loadFits, pickFit } from "@/lib/fits";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
@@ -1042,6 +1056,155 @@ async function collectActivityReads(): Promise<number> {
   return read;
 }
 
+// ── Conversations ──────────────────────────────────────────────────────────
+// Everything between the owner and one person, oldest first: the Gmail
+// threads Threadline started or they replied in (read live, so it includes
+// anything sent from Gmail itself), plus LinkedIn and X messages on file.
+
+export interface ConversationEntry {
+  key: string;
+  channel: Channel;
+  from: "us" | "them";
+  at: Date | null;
+  subject: string | null;
+  text: string;
+  // draft, sending, sent, failed or received; Gmail messages are "sent"/"received".
+  status: string;
+  intent: string | null;
+}
+
+export async function loadConversation(personId: string) {
+  const database = getDatabase();
+  const [row] = await database
+    .select({ person: people, company: companies, campaign: campaigns, project: projects.name })
+    .from(people)
+    .leftJoin(companies, eq(companies.id, people.companyId))
+    .leftJoin(campaigns, eq(campaigns.id, people.campaignId))
+    .leftJoin(projects, eq(projects.id, campaigns.projectId))
+    .where(eq(people.id, personId))
+    .limit(1);
+  if (!row) return null;
+  const stored = await database
+    .select()
+    .from(messages)
+    .where(and(eq(messages.personId, personId), sql`${messages.status} <> 'skipped'`))
+    .orderBy(asc(messages.createdAt));
+  const threadIds = [...new Set(stored.filter((message) => message.channel === "email" && message.threadId).map((message) => message.threadId!))];
+  let gmailMessages: Awaited<ReturnType<GmailClient["readThread"]>> = [];
+  let gmailError: string | null = null;
+  if (threadIds.length) {
+    try {
+      const gmail = await GmailClient.load();
+      if (gmail) gmailMessages = (await Promise.all(threadIds.slice(0, 5).map((id) => gmail.readThread(id)))).flat();
+    } catch (error) {
+      gmailError = describeError(error);
+    }
+  }
+  const fromGmail = new Set(gmailMessages.map((message) => message.threadId));
+  const intents = stored.filter((message) => message.direction === "in" && typeof message.metadata.intent === "string");
+  const entries: ConversationEntry[] = [
+    ...gmailMessages.map((message) => ({
+      key: `gmail-${message.id}`,
+      channel: "email" as const,
+      from: message.fromUs ? ("us" as const) : ("them" as const),
+      at: message.at,
+      subject: message.subject || null,
+      text: message.text,
+      status: message.fromUs ? "sent" : "received",
+      // The label read when this reply arrived, matched by its time.
+      intent: message.fromUs
+        ? null
+        : ((intents.find((stored) => stored.sentAt && Math.abs(stored.sentAt.getTime() - message.at.getTime()) < 120_000)?.metadata.intent as string | undefined) ?? null),
+    })),
+    // Everything Gmail didn't show: LinkedIn, X, drafts, and email when Gmail couldn't be read.
+    ...stored
+      .filter((message) => !(message.channel === "email" && (message.status === "sent" || message.direction === "in") && message.threadId && fromGmail.has(message.threadId)))
+      .filter((message) => !(message.channel === "email" && message.direction === "in" && gmailMessages.length))
+      .map((message) => ({
+        key: message.id,
+        channel: message.channel,
+        from: message.direction === "in" ? ("them" as const) : ("us" as const),
+        at: message.sentAt ?? message.dueAt,
+        subject: message.subject,
+        text: message.body,
+        status: message.direction === "in" ? "received" : message.status,
+        intent: typeof message.metadata.intent === "string" ? message.metadata.intent : null,
+      })),
+  ].sort((a, b) => (a.at?.getTime() ?? Infinity) - (b.at?.getTime() ?? Infinity));
+
+  // Where a reply would go: the email thread they last wrote in, else LinkedIn, else X.
+  const person = row.person;
+  const lastTheirs = [...gmailMessages].reverse().find((message) => !message.fromUs);
+  const lastEmail = gmailMessages.at(-1);
+  // Answer their last email; with none, follow up in the last thread.
+  const channels: Channel[] = [
+    ...(person.email && person.emailStatus !== "bounced" ? (["email"] as const) : []),
+    ...(person.linkedinUrl ? (["linkedin_message"] as const) : []),
+    ...(person.twitterUrl ? (["x_dm"] as const) : []),
+  ];
+  const lastIn = [...stored].reverse().find((message) => message.direction === "in");
+  const theirChannel = lastIn ? (lastIn.channel === "linkedin_invite" ? "linkedin_message" : lastIn.channel) : null;
+  const target = lastTheirs ?? lastEmail;
+  return {
+    person,
+    company: row.company,
+    campaign: row.campaign,
+    project: row.project,
+    conversation: readConversation(person.metadata),
+    entries,
+    gmailError,
+    channels,
+    // The channel they last wrote on, when we can answer there.
+    replyChannel: theirChannel && channels.includes(theirChannel) ? theirChannel : (channels[0] ?? null),
+    emailTarget: target
+      ? { threadId: target.threadId, ...(target.messageId ? { inReplyTo: target.messageId } : {}), subject: target.subject.slice(0, 300) }
+      : null,
+  };
+}
+
+export type ConversationData = NonNullable<Awaited<ReturnType<typeof loadConversation>>>;
+
+// A suggested answer to the conversation so far. Nothing is saved or sent.
+export async function suggestReply(personId: string, channel: Channel) {
+  const data = await loadConversation(personId);
+  if (!data) throw new Error("Person not found.");
+  const thread = data.entries.filter((entry) => entry.status === "sent" || entry.status === "received").map((entry) => ({ from: entry.from, at: entry.at ?? new Date(), text: entry.text }));
+  if (!thread.length) throw new Error(`Nothing to reply to yet with ${data.person.name}.`);
+  return draftReply({
+    settings: await loadSettings(),
+    product: await campaignProduct(data.person.campaignId),
+    person: data.person,
+    company: data.company,
+    channel,
+    thread,
+  });
+}
+
+// The owner's answer from a conversation: a message row like any other, sent
+// by sendMessage (the only send path), into their email thread when it's
+// email. It never moves a sequence.
+export async function sendReply(personId: string, input: { channel: Channel; body: string }) {
+  const data = await loadConversation(personId);
+  if (!data) throw new Error("Person not found.");
+  if (!data.channels.includes(input.channel)) throw new Error(`No way to reach ${data.person.name} by ${CHANNEL_LABELS[input.channel]}.`);
+  const reply: ReplyTarget = input.channel === "email" ? (data.emailTarget ?? {}) : {};
+  const [message] = await getDatabase()
+    .insert(messages)
+    .values({
+      personId,
+      campaignId: null,
+      step: null,
+      channel: input.channel,
+      direction: "out",
+      status: "draft",
+      body: input.body.trim(),
+      dueAt: new Date(),
+      metadata: { reply },
+    })
+    .returning();
+  return { messageId: message!.id, outcome: await sendMessage(message!.id) };
+}
+
 // What a campaign would send this person, step by step, assuming no reply.
 // Nothing is saved: it is for reading a campaign before launching it.
 export async function previewSequence(campaignId: string, personId: string) {
@@ -1186,8 +1349,11 @@ export async function sendMessage(
 
   const [person] = await database.select().from(people).where(eq(people.id, message.personId)).limit(1);
   if (!person) return fail("Person no longer exists.");
-  if ((CLOSED_FOR_OUTREACH as readonly string[]).includes(person.stage)) {
-    return fail(`Not sent: ${person.name} is ${person.stage}.`, "skipped");
+  // The owner answering someone from their conversation, not a cold step:
+  // it goes to people who replied, and skips the cold-outreach checks below.
+  const reply = readReplyTarget(message.metadata);
+  if (reply ? person.stage === "closed" : (CLOSED_FOR_OUTREACH as readonly string[]).includes(person.stage)) {
+    return fail(`Not sent: ${person.name} is ${person.stage}${reply ? "; reopen the conversation first" : ""}.`, "skipped");
   }
   const linkedin = isLinkedin(message.channel);
   const limit = linkedin ? settings.dailyLinkedinLimit : settings.dailyEmailLimit;
@@ -1195,14 +1361,14 @@ export async function sendMessage(
   if (message.channel !== "x_dm" && (await sentInLastDay(linkedin)) > limit) {
     return fail(`Daily ${linkedin ? "LinkedIn" : "email"} limit (${limit}) reached. Try again tomorrow.`);
   }
-  if (person.lastContactedAt) {
+  if (person.lastContactedAt && !reply) {
     const replied = await checkReplies([person]).catch(() => 0);
     if (replied) return fail(`Not sent: ${person.name} already replied.`, "skipped");
   }
   // Checked again here because days pass between enrolling and sending. After
   // Threadline's first message, only email outside this sequence counts. If
   // the check itself fails, nothing is sent.
-  if (person.metadata.inTouchOverride !== true) {
+  if (person.metadata.inTouchOverride !== true && !reply) {
     const since = await firstSentAt(person.id);
     let touch: InTouch | null;
     try {
@@ -1229,14 +1395,15 @@ export async function sendMessage(
       if (!person.email || person.emailStatus === "bounced") return fail("No usable email address.");
       const gmail = await GmailClient.load();
       if (!gmail) return fail("Connect Gmail in Settings first.");
-      const thread = await previousEmails(person.id, message.campaignId);
+      const thread = reply ? [] : await previousEmails(person.id, message.campaignId);
       const first = thread[0];
       const last = thread.at(-1);
-      const subject = first?.subject
-        ? first.subject.toLowerCase().startsWith("re:")
-          ? first.subject
-          : `Re: ${first.subject}`
-        : message.subject?.trim() || `${(await campaignProduct(message.campaignId)).name} for ${person.name.split(/\s+/)[0]}`;
+      const re = (value: string) => (value.toLowerCase().startsWith("re:") ? value : `Re: ${value}`);
+      const subject = reply
+        ? re(reply.subject?.trim() || `${(await campaignProduct(message.campaignId)).name}`)
+        : first?.subject
+          ? re(first.subject)
+          : message.subject?.trim() || `${(await campaignProduct(message.campaignId)).name} for ${person.name.split(/\s+/)[0]}`;
       const body = settings.signature.trim() ? `${message.body.trim()}\n\n${settings.signature.trim()}` : message.body.trim();
       const sent = await gmail.send({
         fromName: settings.senderName,
@@ -1244,8 +1411,8 @@ export async function sendMessage(
         toName: person.name,
         subject,
         body,
-        threadId: last?.threadId ?? undefined,
-        inReplyTo: typeof last?.metadata.rfcMessageId === "string" ? last.metadata.rfcMessageId : undefined,
+        threadId: reply ? reply.threadId : (last?.threadId ?? undefined),
+        inReplyTo: reply ? reply.inReplyTo : typeof last?.metadata.rfcMessageId === "string" ? last.metadata.rfcMessageId : undefined,
       });
       await markSent(message, person, campaign, {
         externalId: sent.id,
@@ -1317,9 +1484,20 @@ async function markSent(
       updatedAt: new Date(),
     })
     .where(eq(messages.id, message.id));
+  // An answer in a conversation leaves it waiting on them; a cold step moves
+  // the sequence on.
+  const answered = readReplyTarget(message.metadata);
+  const conversation = readConversation(person.metadata);
   await database
     .update(people)
-    .set({ lastContactedAt: sentAt, stage: person.stage === "new" ? "active" : person.stage, updatedAt: new Date() })
+    .set({
+      lastContactedAt: sentAt,
+      stage: person.stage === "new" && !answered ? "active" : person.stage,
+      ...(answered
+        ? { metadata: sql`${people.metadata} || ${JSON.stringify({ conversation: { ...conversation, lastFrom: "us", lastAt: sentAt.toISOString() } })}::jsonb` }
+        : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(people.id, person.id));
   if (campaign && message.step !== null) await advance(person, campaign, message.step, sentAt);
 }
@@ -1361,8 +1539,22 @@ async function resolveLinkedinSend(message: Message, client: LinkedinClient, bud
 
 // ── Replies ─────────────────────────────────────────────────────────────────
 
-async function markReplied(person: Person, reply: { at: Date; body: string; channel: Channel }) {
+async function markReplied(person: Person, reply: { at: Date; body: string; channel: Channel; threadId?: string | undefined }) {
   const database = getDatabase();
+  await database
+    .update(people)
+    .set({ stage: "replied", repliedAt: reply.at, nextStepAt: null, updatedAt: new Date() })
+    .where(eq(people.id, person.id));
+  await skipOpenDrafts(person.id, "They replied");
+  await recordInbound(person, reply);
+}
+
+// Files what they wrote, reads what it means, and marks the conversation as
+// waiting on the owner. An unsubscribe request closes them, so nothing more
+// is drafted or sent; every other kind of reply is a label for the owner.
+async function recordInbound(person: Person, reply: { at: Date; body: string; channel: Channel; threadId?: string | undefined }) {
+  const database = getDatabase();
+  const intent = await classifyReply(reply.body).catch(() => undefined);
   await database.insert(messages).values({
     personId: person.id,
     campaignId: person.campaignId,
@@ -1371,12 +1563,50 @@ async function markReplied(person: Person, reply: { at: Date; body: string; chan
     status: "received",
     body: reply.body.slice(0, 2000),
     sentAt: reply.at,
+    ...(reply.threadId ? { threadId: reply.threadId } : {}),
+    metadata: intent ? { intent } : {},
   });
+  const conversation: Conversation = { lastFrom: "them", lastAt: reply.at.toISOString(), ...(intent ? { intent } : {}) };
   await database
     .update(people)
-    .set({ stage: "replied", repliedAt: reply.at, nextStepAt: null, updatedAt: new Date() })
+    .set({
+      metadata: sql`${people.metadata} || ${JSON.stringify({ conversation })}::jsonb`,
+      ...(intent === "unsubscribe" ? { stage: "closed" as const, closedReason: "unsubscribed", nextStepAt: null } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(people.id, person.id));
-  await skipOpenDrafts(person.id, "They replied");
+}
+
+// Once someone has replied, the conversation goes on in Gmail. Each refresh
+// looks for anything new from the people the owner is talking to by email
+// since the last message either way, so "needs your reply" stays true.
+async function checkConversations(): Promise<number> {
+  const gmail = await GmailClient.load();
+  if (!gmail) return 0;
+  const database = getDatabase();
+  const talking = await database
+    .select()
+    .from(people)
+    .where(and(inArray(people.stage, ["replied", "meeting"]), isNotNull(people.email), sql`${people.metadata}->'conversation' is not null`))
+    .orderBy(desc(people.repliedAt))
+    .limit(40);
+  if (!talking.length) return 0;
+  const threads = await database
+    .select({ personId: messages.personId, threadId: messages.threadId })
+    .from(messages)
+    .where(and(inArray(messages.personId, talking.map((person) => person.id)), eq(messages.channel, "email"), isNotNull(messages.threadId)));
+  let found = 0;
+  await mapLimit(talking, 4, async (person) => {
+    const conversation = readConversation(person.metadata);
+    if (!conversation) return;
+    const threadIds = [...new Set(threads.filter((row) => row.personId === person.id).map((row) => row.threadId!))];
+    const since = new Date(Date.parse(conversation.lastAt) + 1000);
+    const reply = await gmail.findReply({ email: person.email, threadIds, since });
+    if (!reply || reply.bounced || reply.at <= new Date(conversation.lastAt)) return;
+    await recordInbound(person, { at: reply.at, body: reply.snippet, channel: "email", threadId: reply.threadId });
+    found += 1;
+  });
+  return found;
 }
 
 async function checkReplies(candidates: Person[]): Promise<number> {
@@ -1413,7 +1643,7 @@ async function checkReplies(candidates: Person[]): Promise<number> {
         .where(and(eq(messages.personId, person.id), eq(messages.channel, "email"), inArray(messages.status, ["draft", "failed"])));
       return;
     }
-    await markReplied(person, { at: reply.at, body: reply.snippet, channel: "email" });
+    await markReplied(person, { at: reply.at, body: reply.snippet, channel: "email", threadId: reply.threadId });
     replied += 1;
   });
   return replied;
@@ -1526,6 +1756,10 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
     problems.push(`Gmail: ${error instanceof Error ? error.message : "reply check failed"}`);
     return 0;
   });
+  const conversationReplies = await checkConversations().catch((error: unknown) => {
+    problems.push(`Gmail conversations: ${describeError(error)}`);
+    return 0;
+  });
   const linkedinReplies = await checkLinkedinReplies(options.inboxWaitMs ?? 0).catch((error: unknown) => {
     problems.push(`LinkedIn: ${error instanceof Error ? error.message : "inbox check failed"}`);
     return 0;
@@ -1552,7 +1786,7 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
   const now = new Date().toISOString();
   await saveRuntimeState({ lastRefreshAt: now, health: { checkedAt: now, problems: found.slice(0, 10) } });
   return {
-    replies: emailReplies + linkedinReplies,
+    replies: emailReplies + conversationReplies + linkedinReplies,
     drafted: drafts.drafted,
     closed: drafts.closed,
     filled: filled && { sourced: filled.sourced, researched: filled.researched, enriched: filled.enriched, peopleFound: filled.peopleFound, emails: filled.emails },

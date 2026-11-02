@@ -37,7 +37,7 @@ export function Pipeline({ data, view, showProject }: { data: PipelineData; view
         <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Pipeline</h1>
         <p className="mt-2 max-w-3xl text-[14px] leading-6 text-ink-muted">
           Everyone you&apos;ve enrolled or written to, in one place: where they stand, what went out last and what&apos;s next.
-          Drafts and replies wait for you on{" "}
+          Open anyone to read the whole conversation and reply. Drafts wait for you on{" "}
           <Link href="/" className="font-medium text-accent-strong hover:underline">
             Today
           </Link>
@@ -130,7 +130,9 @@ function Row({ item, showProject }: { item: Item; showProject: boolean }) {
   return (
     <tr className="border-b border-line align-top">
       <td className="max-w-[260px] py-3 pr-4">
-        <p className="font-medium text-ink">{person.name}</p>
+        <Link href={`/pipeline/${person.id}`} className="font-medium text-ink hover:underline">
+          {person.name}
+        </Link>
         <p className="truncate text-[12px] text-ink-muted">{person.title ?? "No title"}</p>
         {company ? (
           <Link href={`/prospects/${company.id}`} className="text-[12px] text-ink-faint hover:text-ink hover:underline">

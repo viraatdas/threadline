@@ -198,7 +198,7 @@ export class GmailClient {
     email?: string | null | undefined;
     threadIds: string[];
     since: Date;
-  }): Promise<{ at: Date; snippet: string; from: string; bounced: boolean } | null> {
+  }): Promise<{ at: Date; snippet: string; from: string; bounced: boolean; threadId?: string | undefined } | null> {
     const token = await this.token();
     const own = this.credentials.email.toLowerCase();
     for (const threadId of input.threadIds) {
@@ -218,6 +218,7 @@ export class GmailClient {
           snippet: message.snippet ?? "",
           from,
           bounced: isBounceSender(from),
+          threadId,
         };
       }
     }
@@ -244,9 +245,32 @@ export class GmailClient {
         snippet: message.snippet ?? "",
         from,
         bounced: isBounceSender(from),
+        ...(message.threadId ? { threadId: message.threadId } : {}),
       };
     }
     return null;
+  }
+
+  // A thread's messages, oldest first, as text, for reading a conversation.
+  async readThread(threadId: string): Promise<ThreadMessage[]> {
+    const own = this.credentials.email.toLowerCase();
+    const thread = await fetchJson<{ messages?: (GmailMessageMeta & { payload?: GmailPart })[] }>(
+      `${API}/threads/${encodeURIComponent(threadId)}?format=full`,
+      await this.token(),
+    );
+    return (thread.messages ?? []).map((message) => {
+      const from = header(message, "From") ?? "";
+      return {
+        id: message.id,
+        threadId,
+        at: new Date(Number(message.internalDate)),
+        from,
+        fromUs: from.toLowerCase().includes(own),
+        subject: header(message, "Subject") ?? "",
+        messageId: header(message, "Message-ID") ?? header(message, "Message-Id") ?? null,
+        text: messageText(message.payload),
+      };
+    });
   }
 
   // Threads with this address that Threadline didn't start (`exclude`: our own
@@ -269,9 +293,75 @@ export class GmailClient {
 
 interface GmailMessageMeta {
   id: string;
+  threadId?: string;
   internalDate: string;
   snippet?: string;
   payload?: { headers?: { name: string; value: string }[] };
+}
+
+interface GmailPart {
+  mimeType?: string;
+  body?: { data?: string };
+  parts?: GmailPart[];
+  headers?: { name: string; value: string }[];
+}
+
+export interface ThreadMessage {
+  id: string;
+  threadId: string;
+  at: Date;
+  from: string;
+  fromUs: boolean;
+  subject: string;
+  // RFC Message-ID, which a reply's In-Reply-To names.
+  messageId: string | null;
+  text: string;
+}
+
+// The readable text of a message: its text/plain part, or its HTML with the
+// tags taken out, without the quoted earlier messages most clients append.
+export function messageText(payload: GmailPart | undefined): string {
+  const find = (part: GmailPart | undefined, type: string): string | null => {
+    if (!part) return null;
+    if (part.mimeType === type && part.body?.data) return Buffer.from(part.body.data, "base64url").toString("utf8");
+    for (const child of part.parts ?? []) {
+      const found = find(child, type);
+      if (found) return found;
+    }
+    return null;
+  };
+  const plain = find(payload, "text/plain");
+  const html = plain ? null : find(payload, "text/html");
+  const text = plain ?? (html ? htmlToText(html) : "");
+  return stripQuoted(text).slice(0, 20_000);
+}
+
+function htmlToText(html: string) {
+  return html
+    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+// Drops the "On Mon, … wrote:" block and ">" lines that repeat the thread.
+export function stripQuoted(text: string) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const cut = lines.findIndex(
+    (line, index) =>
+      /^On .{4,200}wrote:\s*$/i.test(line.trim()) ||
+      (/^On .{4,200}$/i.test(line.trim()) && /wrote:\s*$/i.test(lines[index + 1]?.trim() ?? "")) ||
+      /^-{2,}\s*Original Message\s*-{2,}$/i.test(line.trim()) ||
+      (/^From: .+$/.test(line.trim()) && /^(Sent|Date): /.test(lines[index + 1]?.trim() ?? "")),
+  );
+  const kept = (cut >= 0 ? lines.slice(0, cut) : lines).filter((line) => !line.startsWith(">"));
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function header(message: GmailMessageMeta, name: string) {

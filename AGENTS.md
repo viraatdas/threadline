@@ -18,14 +18,20 @@ mirror) on 2026-10-31. That sync/backfill/analysis machinery is gone.
 ## Hard invariants
 
 1. **Nothing is sent without an owner click.** `sendMessage` in `lib/engine.ts`
-   is the only code path that contacts a prospect, and only Today's Send
-   button (`sendAction`) calls it, for one draft at a time. Crons and refreshes
-   draft, detect replies, and confirm queued LinkedIn actions; they never send.
+   is the only code path that contacts a prospect, and only two owner buttons
+   call it, for one message at a time: Today's Send (`sendAction`) and a
+   conversation's Send (`sendReplyAction` → `sendReply`, which stores the
+   owner's typed answer as a message row with `metadata.reply` and sends it).
+   Crons and refreshes draft, detect replies, and confirm queued LinkedIn
+   actions; they never send. A suggested reply is only text in the box.
    X DMs never leave the server at all: Today opens X's compose screen
    prefilled and the owner presses send inside X; `sendMessage` only records
    the step as sent.
-2. **Replies stop sequences.** Before any send to someone already contacted,
-   Gmail is re-checked for a reply. A reply (or bounce) skips open drafts.
+2. **Replies stop sequences.** Before any cold send to someone already
+   contacted, Gmail is re-checked for a reply. A reply (or bounce) skips open
+   drafts. An answer from a conversation (`metadata.reply`) is the exception:
+   it goes to people who replied (never to `closed` ones), into their Gmail
+   thread, and skips the reply and "already in touch" checks.
    **People the owner already talks to aren't cold-sequenced.** Enroll holds
    back anyone with a Gmail thread Threadline didn't start or a conversation
    in the latest LinkedIn inbox list, and every send re-checks Gmail (after the
@@ -69,7 +75,7 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
 | `lib/queries.ts` | Read-side loaders for each page, each taking the project in view (null = all); `loadProspects` returns companies as accounts (firmographics, where they stand, top 3 key stakeholders: deciders first, then champions, by rank); `loadProjects`/`loadProject` give each project its categories (with counts) and campaigns; `loadPeople` ranks everyone and computes reply rates by role/channel/campaign. Rows carry every project the company is in (`fits` / `projects`) so the UI can say "Also in Libra" or "Libra: <campaign>"; People has an "In several projects" view. |
 | `lib/rank.ts` | Client-safe person ranking, stakeholder roles and reply-rate lifts. |
 | `lib/store.ts` | Settings, runtime state, sealed connections, API keys (DB first, env fallback). |
-| `app/(app)/` | Pages: Today (`/`), Find, Projects (`/projects`; `[id]`: the product pitch, its categories with counts, its campaigns), categories (`/categories/[id]`: that category's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by category; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Pipeline (`loadPipeline`: everyone enrolled or written to, in the project in view or all of them, with where they stand, last send and next step; "Needs you" = a draft on Today or a reply), Campaigns (+ `[id]`: launch/pause, a preview of every step for one person, members, best candidates from its personas, at most 2 per company, and Find people), Settings (sender and limits); `actions.ts` holds every mutation. The nav shows Projects; categories and prospects sit under it. |
+| `app/(app)/` | Pages: Today (`/`), Find, Projects (`/projects`; `[id]`: the product pitch, its categories with counts, its campaigns), categories (`/categories/[id]`: that category's prospects with size, funding, key stakeholders and status; audience and default sequence), Prospects (every company, filterable by category; `[id]` is the company page with its stakeholders grouped by role), People (ranked), Pipeline (`loadPipeline`: everyone enrolled or written to, in the project in view or all of them, with where they stand, last send and next step; "Needs you" = a draft on Today or a reply you haven't answered; `[id]` is one person's conversation: their Gmail threads read live plus LinkedIn/X messages on file, the reply's label, and a composer with "Suggest a reply"), Campaigns (+ `[id]`: launch/pause, a preview of every step for one person, members, best candidates from its personas, at most 2 per company, and Find people), Settings (sender and limits); `actions.ts` holds every mutation. The nav shows Projects; categories and prospects sit under it. |
 | `app/api/` | Auth, `integrations/gmail/{connect,callback}`, `cron` (daily refresh), `import` (CLI push; `?category=<name or id>` files companies under a persona, `?project=<name or id>` in a project; neither = the first project), `linkedin/login/screen` (frames of the worker's sign-in view, owner only). |
 | `browser/` | The self-hosted LinkedIn browser: open-source browser-use + Chromium under Xvfb on Fly (`threadline-browser`). Starlette API (`/runs`, `/status`, `/login*` sign-in view, `DELETE /session`), one run at a time, browser profile on a volume. Chromium exits only through Tailscale (SOCKS5 → the owner's exit node). Deploy with `fly deploy` from `browser/`. |
 | `components/` | One client component per page + `ui.tsx` primitives + `shell/`. |
@@ -130,7 +136,12 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
 6. `advance` schedules the next step at `sentAt + waitDays`. After the last step
    the person gets 7 days, then closes as `no_reply`.
 7. **Refresh** (daily cron 15:00 UTC + Today's "Check replies"): confirm queued
-   LinkedIn workflows, check Gmail threads/addresses for replies and bounces,
+   LinkedIn workflows, check Gmail threads/addresses for replies and bounces
+   (each reply is labelled by the model, `classifyReply`: interested, question,
+   not now, not interested, out of office, unsubscribe, referral; an
+   unsubscribe closes the person as `unsubscribed`), check ongoing email
+   conversations for anything new (`checkConversations`; whose turn it is
+   lives on `people.metadata.conversation`),
    read the LinkedIn inbox (daily for the conversation list, every 4h while
    someone reached there is active; the cron waits up to 2 min for it),
    collect finished post reads into `linkedin` signals, `draftDue`, then `checkHealth` (Gmail grant works, LinkedIn signed in, home

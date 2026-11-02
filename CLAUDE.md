@@ -8,8 +8,9 @@ Quick orientation:
 
 - Outbound is a private, owner-only outbound tool for selling Offstage:
   find → research → enroll → approve → reply.
-- Nothing contacts a prospect without an owner click on Today
-  (`sendMessage` in `lib/engine.ts` is the only send path). Keep it that way.
+- Nothing contacts a prospect without an owner click: Send on Today, or Send
+  in a conversation (`sendMessage` in `lib/engine.ts` is the only send path).
+  Keep it that way.
 - Never log message content, model output, or credentials.
 - Run `pnpm check` before any production deploy.
 

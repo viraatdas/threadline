@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte,
 
 import { getDatabase } from "@/lib/db/client";
 import { campaigns, categories, companies, fits, messages, people, projects, signals, type Person } from "@/lib/db/schema";
-import { CHANNEL_LABELS, companyPipeline, readInTouch, type Channel } from "@/lib/domain";
+import { CHANNEL_LABELS, companyPipeline, readConversation, readInTouch, REPLY_INTENT_LABELS, type Channel } from "@/lib/domain";
 import { companiesShortOfPeople, fitView, loadFits, pickFit, type FitRow } from "@/lib/fits";
 import { LinkedinClient, workerConfig } from "@/lib/linkedin";
 import { learnLifts, rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, type GroupStat, type Stakeholder } from "@/lib/rank";
@@ -50,18 +50,27 @@ export async function loadToday() {
     .orderBy(asc(messages.dueAt), asc(messages.createdAt))
     .limit(100);
 
-  const replies = await database
+  // People whose last word is theirs, latest message each: the owner owes an
+  // answer. Once the owner replies from the conversation they drop off.
+  const inbound = await database
     .select({
       person: { id: people.id, name: people.name, title: people.title, stage: people.stage, repliedAt: people.repliedAt },
       company: { id: companies.id, name: companies.name },
-      message: { body: messages.body, channel: messages.channel, sentAt: messages.sentAt },
+      message: { body: messages.body, channel: messages.channel, sentAt: messages.sentAt, metadata: messages.metadata },
     })
     .from(messages)
     .innerJoin(people, eq(people.id, messages.personId))
     .leftJoin(companies, eq(companies.id, people.companyId))
-    .where(and(eq(messages.direction, "in"), eq(people.stage, "replied")))
+    .where(
+      and(
+        eq(messages.direction, "in"),
+        inArray(people.stage, ["replied", "meeting"]),
+        sql`coalesce(${people.metadata}->'conversation'->>'lastFrom', 'them') = 'them'`,
+      ),
+    )
     .orderBy(desc(messages.sentAt))
-    .limit(30);
+    .limit(90);
+  const replies = inbound.filter((row, index) => inbound.findIndex((other) => other.person.id === row.person.id) === index).slice(0, 30);
 
   // Raw sql params bypass column encoders, so timestamps go in as ISO text.
   const weekAgo = new Date(now.getTime() - 7 * DAY).toISOString();
@@ -523,6 +532,7 @@ export async function loadPipeline(projectId: string | null) {
         lastContactedAt: people.lastContactedAt,
         repliedAt: people.repliedAt,
         updatedAt: people.updatedAt,
+        metadata: people.metadata,
       },
       company: { id: companies.id, name: companies.name },
       campaign: { id: campaigns.id, name: campaigns.name, steps: campaigns.steps, active: campaigns.active },
@@ -570,9 +580,11 @@ export async function loadPipeline(projectId: string | null) {
     const sending = own.some((message) => message.direction === "out" && message.status === "sending");
     const steps = campaign?.id ? campaign.steps : [];
     const next = person.stage === "active" ? steps[person.nextStep] : undefined;
+    const conversation = readConversation(person.metadata);
+    const owesAnswer = (person.stage === "replied" || person.stage === "meeting") && (conversation?.lastFrom ?? "them") === "them";
     const state: PipelineState =
       person.stage === "replied" || person.stage === "meeting"
-        ? person.stage === "replied" || onToday
+        ? (person.stage === "replied" && owesAnswer) || onToday
           ? "needs-you"
           : "replied"
         : person.stage === "closed" || person.stage === "new"
@@ -583,9 +595,12 @@ export async function loadPipeline(projectId: string | null) {
               ? "waiting"
               : "in-sequence";
     // What the row says, in the owner's words.
+    const intent = conversation?.intent && conversation.intent !== "other" ? REPLY_INTENT_LABELS[conversation.intent] : null;
     const status =
       person.stage === "replied"
-        ? "Replied"
+        ? owesAnswer
+          ? `Needs your reply${intent ? ` · ${intent}` : ""}`
+          : "Waiting on them"
         : person.stage === "meeting"
           ? "Meeting"
           : person.stage === "closed"
@@ -593,7 +608,9 @@ export async function loadPipeline(projectId: string | null) {
               ? "No reply"
               : person.closedReason === "owner"
                 ? "Stopped"
-                : "Closed"
+                : person.closedReason === "unsubscribed"
+                  ? "Unsubscribed"
+                  : "Closed"
             : person.stage === "new"
               ? "Stopped"
               : onToday

@@ -5,7 +5,7 @@ import { generateObject, generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 
 import type { Company, Message, Person, Signal } from "@/lib/db/schema";
-import type { CampaignStep, DraftSource, Product, Settings } from "@/lib/domain";
+import { CHANNEL_LABELS, REPLY_INTENTS, type CampaignStep, type Channel, type DraftSource, type Product, type ReplyIntent, type Settings } from "@/lib/domain";
 import type { WebsiteSnapshot } from "@/lib/sources/website";
 
 // OpenRouter when OPENROUTER_API_KEY is set (the gateway's free tier can't
@@ -357,6 +357,60 @@ export async function findPeopleOnWeb(input: { company: Pick<Company, "name" | "
   }).slice(0, 8);
 }
 
+
+// ── Replies ──────────────────────────────────────────────────────────────────
+// A reply's text is the prospect's own words: data, fenced like a scraped page.
+
+const intentSchema = z.object({ intent: z.enum(REPLY_INTENTS) });
+
+export async function classifyReply(text: string): Promise<ReplyIntent> {
+  const { object } = await generateObject({
+    model: model(RESEARCH_MODEL),
+    schema: intentSchema,
+    system: SYSTEM,
+    prompt: [
+      "A prospect replied to a cold outreach message. Which one fits best?",
+      "interested (wants to talk, try it, or see more), question (asks something before deciding), not_now (maybe later, busy, timing),",
+      "not_interested (no thanks, not a fit), out_of_office (automatic away or vacation reply), unsubscribe (asks to stop or be removed),",
+      "referral (points to someone else to talk to), other.",
+      untrusted("reply", clip(text, 2000)),
+    ].join("\n"),
+  });
+  return object.intent;
+}
+
+const replyDraftSchema = z.object({ body: z.string() });
+
+// A suggested answer to the latest message in a conversation. The owner edits
+// and sends it; nothing here sends.
+export async function draftReply(input: {
+  settings: Settings;
+  product: Product;
+  person: Pick<Person, "name" | "title">;
+  company: Pick<Company, "name" | "domain"> | null;
+  channel: Channel;
+  // Oldest first; "us" is the founder.
+  thread: { from: "us" | "them"; at: Date; text: string }[];
+}): Promise<string> {
+  const { object } = await generateObject({
+    model: model(DRAFT_MODEL),
+    schema: replyDraftSchema,
+    system: `${SYSTEM}\n\nThe founder sells:\n${productBlock(input.product)}`,
+    prompt: [
+      `Write ${input.settings.senderName}'s reply to ${input.person.name}${input.person.title ? ` (${input.person.title})` : ""}${input.company ? ` at ${input.company.name}` : ""}, sent by ${CHANNEL_LABELS[input.channel]}.`,
+      "Answer what they actually said. If they're interested, suggest one concrete next step (a short call, or trying it with the free credit). If they asked something, answer it plainly from the pitch; don't invent features, prices or customers. If they said not now or no, thank them in a line and leave the door open. If they pointed to someone else, thank them and ask for an intro.",
+      "Plain text, short (2–5 sentences), no greeting line beyond their first name, no sign-off or signature (it's added on send), no links unless they asked.",
+      untrusted(
+        "conversation",
+        input.thread
+          .slice(-8)
+          .map((entry) => `[${entry.from === "us" ? input.settings.senderName : input.person.name}, ${entry.at.toISOString().slice(0, 10)}]\n${clip(entry.text, 1500)}`)
+          .join("\n\n"),
+      ),
+    ].join("\n"),
+  });
+  return object.body.trim();
+}
 
 // ── Personas ─────────────────────────────────────────────────────────────────
 // Ideas for the owner, who defines personas themselves: each suggestion only

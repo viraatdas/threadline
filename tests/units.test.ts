@@ -1,6 +1,6 @@
 import { fitNote, pickSources } from "@/lib/ai";
 import { companyPipeline, describeFunding, formatMoney } from "@/lib/domain";
-import { buildMime } from "@/lib/gmail";
+import { buildMime, messageText, stripQuoted } from "@/lib/gmail";
 import { findResultSchema } from "@/lib/ingest";
 import {
   LinkedinClient,
@@ -16,6 +16,25 @@ import { linkedinLoginInputSchema } from "@/lib/linkedin-login";
 import { parseManualImport } from "@/lib/manual-import";
 
 const decode = (raw: string) => Buffer.from(raw, "base64url").toString("utf8");
+
+describe("reading email", () => {
+  const b64 = (text: string) => Buffer.from(text).toString("base64url");
+
+  it("keeps what they wrote and drops the quoted thread", () => {
+    expect(stripQuoted("Sounds good, Tuesday?\n\nOn Mon, Nov 2, 2026 at 9:14 AM Viraat <v@exla.ai> wrote:\n> earlier text")).toBe("Sounds good, Tuesday?");
+    expect(stripQuoted("Yes.\nOn Mon, Nov 2, 2026 at 9:14 AM Viraat\n<v@exla.ai> wrote:\n> earlier")).toBe("Yes.");
+    expect(stripQuoted("Thanks\n-----Original Message-----\nFrom: x")).toBe("Thanks");
+    expect(stripQuoted("Line one\n> quoted\nLine two")).toBe("Line one\nLine two");
+  });
+
+  it("reads the text part, else the HTML without tags", () => {
+    expect(
+      messageText({ mimeType: "multipart/alternative", parts: [{ mimeType: "text/plain", body: { data: b64("Plain hello") } }, { mimeType: "text/html", body: { data: b64("<p>HTML</p>") } }] }),
+    ).toBe("Plain hello");
+    expect(messageText({ mimeType: "text/html", body: { data: b64("<div>Hi&nbsp;there<br>Tom &amp; co</div><style>p{}</style>") } })).toBe("Hi there\nTom & co");
+    expect(messageText(undefined)).toBe("");
+  });
+});
 
 describe("buildMime", () => {
   it("builds a threaded plain-text message", () => {
