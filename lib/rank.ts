@@ -19,6 +19,13 @@ export const STAKEHOLDER_LABELS: Record<Stakeholder, string> = {
 
 const TECH = /engineer|engineering|developer|\bdev\b|ios|macos|mobile|swift|platform|infra|devops|\bsre\b|build|release|\bci\b|\bqa\b|quality|test|technical|technology/i;
 
+// Why a step on this channel can't reach this person, or null when it can.
+export function unreachableOn(person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl">, channel: Channel) {
+  if (channel === "email") return !person.email || person.emailStatus === "bounced" ? "No usable email address" : null;
+  if (channel === "x_dm") return person.twitterUrl ? null : "No X profile";
+  return person.linkedinUrl ? null : "No LinkedIn profile";
+}
+
 export function stakeholderOf(title: string | null | undefined): Stakeholder {
   if (!title?.trim()) return "unknown";
   if (/founder|\bceo\b|\bcto\b|\bpresident\b/i.test(title)) return "decider";

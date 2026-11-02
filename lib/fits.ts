@@ -1,8 +1,9 @@
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne, sql } from "drizzle-orm";
 
 import { getDatabase } from "@/lib/db/client";
-import { categories, fits, projects, type Fit } from "@/lib/db/schema";
-import type { FitView } from "@/lib/rank";
+import { categories, companies, fits, people, projects, type Fit } from "@/lib/db/schema";
+import type { Channel } from "@/lib/domain";
+import { stakeholderOf, unreachableOn, type FitView } from "@/lib/rank";
 
 // A company's fit for one project, with the project and persona it names.
 export type FitRow = Fit & {
@@ -71,4 +72,53 @@ export async function fileCompanies(
         updatedAt: new Date(),
       },
     });
+}
+
+// Good-fit companies (the same 60+ bar the hourly fill uses) with nobody who
+// decides or champions that `channel` reaches (email or LinkedIn, when none),
+// and of those the ones worth searching now, best fit first. A
+// company is searched again 30 days after its last web search for people,
+// and never twice in a day.
+export const FIT_FOR_PEOPLE = 60;
+const DAY = 86_400_000;
+
+export async function companiesShortOfPeople(scope: { projectId?: string | null; categoryIds?: string[]; channel?: Channel | undefined }) {
+  const database = getDatabase();
+  const rows = await database
+    .select({ id: companies.id, metadata: companies.metadata })
+    .from(fits)
+    .innerJoin(companies, eq(companies.id, fits.companyId))
+    .where(
+      and(
+        gte(fits.score, FIT_FOR_PEOPLE),
+        ne(fits.status, "archived"),
+        isNotNull(companies.domain),
+        scope.projectId ? eq(fits.projectId, scope.projectId) : undefined,
+        scope.categoryIds?.length ? inArray(fits.categoryId, scope.categoryIds) : undefined,
+      ),
+    )
+    .orderBy(desc(fits.score))
+    .limit(500);
+  const ids = [...new Set(rows.map((row) => row.id))];
+  if (!ids.length) return { short: [] as string[], searchable: [] as string[] };
+  const staff = await database
+    .select({ companyId: people.companyId, title: people.title, email: people.email, emailStatus: people.emailStatus, linkedinUrl: people.linkedinUrl, twitterUrl: people.twitterUrl })
+    .from(people)
+    .where(and(inArray(people.companyId, ids), ne(people.stage, "closed")));
+  const reaches = (person: (typeof staff)[number]) =>
+    scope.channel ? !unreachableOn(person, scope.channel) : !unreachableOn(person, "email") || !unreachableOn(person, "linkedin_invite");
+  const covered = new Set(
+    staff.filter((person) => ["decider", "champion"].includes(stakeholderOf(person.title)) && reaches(person)).map((person) => person.companyId),
+  );
+  const short = ids.filter((id) => !covered.has(id));
+  const since = (value: unknown) => {
+    const age = typeof value === "string" ? Date.now() - Date.parse(value) : NaN;
+    return Number.isNaN(age) ? Infinity : age;
+  };
+  const metadata = new Map(rows.map((row) => [row.id, row.metadata]));
+  const searchable = short.filter((id) => {
+    const meta = metadata.get(id) ?? {};
+    return since(meta.webPeopleSearchedAt) > 30 * DAY && since(meta.peopleSearchedAt) > DAY;
+  });
+  return { short, searchable };
 }

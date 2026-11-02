@@ -33,6 +33,9 @@ const harness = vi.hoisted(() => ({
   draftInputs: [] as { crm?: unknown; signals: { kind: string; title: string }[] }[],
   webFindings: [] as { fact: string; url: string; date: string }[],
   webSearches: 0,
+  // What a web search for people returns, by company name, and who was searched.
+  webPeople: {} as Record<string, { name: string; title: string | null; linkedinUrl: string | null }[]>,
+  webPeopleSearches: [] as string[],
   apolloTitles: [] as (string[] | undefined)[],
   acceptsMail: false,
   // LinkedIn activity reads: off unless a test turns the worker on for them.
@@ -65,6 +68,10 @@ vi.mock("@/lib/ai", () => ({
   searchWeb: async () => {
     harness.webSearches += 1;
     return harness.webFindings;
+  },
+  findPeopleOnWeb: async (input: { company: { name: string } }) => {
+    harness.webPeopleSearches.push(input.company.name);
+    return harness.webPeople[input.company.name] ?? [];
   },
 }));
 
@@ -717,7 +724,9 @@ describe("hourly fill", () => {
     // Only what this test adds should need work.
     await db.update(schema.fits).set({ researchedAt: new Date() }).where(sql`researched_at is null`);
     await db.update(schema.companies).set({ enrichedAt: new Date() }).where(sql`enriched_at is null`);
-    await db.update(schema.companies).set({ metadata: sql`metadata || '{"peopleSearchedAt": "2026-01-01"}'::jsonb` });
+    await db
+      .update(schema.companies)
+      .set({ metadata: sql`metadata || ${JSON.stringify({ peopleSearchedAt: "2026-01-01", webPeopleSearchedAt: new Date().toISOString() })}::jsonb` });
     await db.update(schema.categories).set({ active: false });
     const [category] = await db.insert(schema.categories).values({ name: "iOS teams", audience: "ios" }).returning();
     harness.ycFound = {
@@ -1106,6 +1115,134 @@ describe("personas and campaigns", () => {
       ["linkedin_invite", null, "step 2 body", null],
     ]);
     expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, person.id))).toEqual([]);
+  });
+});
+
+describe("finding people", () => {
+  let n = 0;
+  // A project of its own, so only this test's companies are short of people.
+  async function setup(options: { channel?: "email" | "linkedin_invite"; teamSize?: number } = {}) {
+    n += 1;
+    const [project] = await db
+      .insert(schema.projects)
+      .values({ name: `People test ${n}`, url: `https://people${n}.dev`, pitch: "x", icp: "x" })
+      .returning();
+    const company = async (name: string, score: number) => {
+      const [row] = await db
+        .insert(schema.companies)
+        .values({ name: `${name} ${n}`, domain: `${name.toLowerCase()}${n}.dev`, source: "manual", teamSize: options.teamSize ?? 20 })
+        .returning();
+      await db.insert(schema.fits).values({ companyId: row!.id, projectId: project!.id, score });
+      return row!;
+    };
+    const [campaign] = await db
+      .insert(schema.campaigns)
+      .values({ projectId: project!.id, name: `Find people ${n}`, angle: "x", active: false, steps: [{ channel: options.channel ?? "linkedin_invite", waitDays: 0, guidance: "" }] })
+      .returning();
+    return { company, campaign: campaign! };
+  }
+  const staffOf = async (companyId: string) => db.select().from(schema.people).where(eq(schema.people.companyId, companyId));
+
+  afterEach(() => {
+    harness.webPeople = {};
+    harness.apolloPeople = [];
+    harness.acceptsMail = false;
+    delete process.env.APOLLO_API_KEY;
+  });
+
+  it("joins a web search's full names and LinkedIn profiles to Apollo's first names, one person each", async () => {
+    const { company } = await setup();
+    const webby = await company("Webby", 90);
+    // On file by first name only, from an earlier Apollo search.
+    const [finn] = await db.insert(schema.people).values({ companyId: webby.id, name: "Finn", title: "VP Engineering", source: "find-people" }).returning();
+    await db.insert(schema.people).values({ companyId: webby.id, name: "Gus", title: "CTO", source: "find-people" });
+    harness.apolloPeople = [{ name: "Dana", title: "CTO", apolloId: "bbbbbbbbbbbbbbbbbbbbbbb1", apolloHasEmail: true }];
+    harness.webPeople[webby.name] = [
+      { name: "Dana Smith", title: "Chief Technology Officer", linkedinUrl: "https://www.linkedin.com/in/dana-smith-web" },
+      { name: "Finn Hale", title: "VP of Engineering", linkedinUrl: "https://www.linkedin.com/in/finn-hale-web" },
+      { name: "Eli Jones", title: "Head of Mobile", linkedinUrl: "https://www.linkedin.com/in/eli-jones-web" },
+      // Gus on file is the CTO; an iOS engineer named Gus is someone else.
+      { name: "Gus Ray", title: "iOS Engineer", linkedinUrl: null },
+    ];
+    harness.acceptsMail = true;
+    process.env.APOLLO_API_KEY = "test-key";
+    await engine.findPeopleForCompany(webby.id, { linkedin: false });
+
+    const staff = await staffOf(webby.id);
+    expect(staff.map((row) => row.name).sort()).toEqual(["Dana Smith", "Eli Jones", "Finn Hale", "Gus", "Gus Ray"]);
+    // Apollo's id stays with her, so its lookup finds her address; no guess for her.
+    expect(staff.find((row) => row.name === "Dana Smith")).toMatchObject({
+      linkedinUrl: "https://www.linkedin.com/in/dana-smith-web",
+      email: null,
+      metadata: expect.objectContaining({ apolloId: "bbbbbbbbbbbbbbbbbbbbbbb1" }),
+    });
+    expect(staff.find((row) => row.name === "Finn Hale")).toMatchObject({ id: finn!.id, linkedinUrl: "https://www.linkedin.com/in/finn-hale-web" });
+    expect(staff.find((row) => row.name === "Eli Jones")).toMatchObject({ email: `eli@webby${n}.dev`, emailStatus: "guessed" });
+    expect(staff.find((row) => row.name === "Gus")).toMatchObject({ title: "CTO", linkedinUrl: null });
+    const [after] = await db.select().from(schema.companies).where(eq(schema.companies.id, webby.id));
+    expect(after!.metadata).toHaveProperty("webPeopleSearchedAt");
+  });
+
+  it("doesn't guess first@ at a large company", async () => {
+    const { company } = await setup({ teamSize: 400 });
+    const big = await company("Bigco", 90);
+    harness.webPeople[big.name] = [{ name: "Hana Lee", title: "Director of Mobile", linkedinUrl: null }];
+    harness.acceptsMail = true;
+    await engine.findPeopleForCompany(big.id, { linkedin: false });
+    expect(await staffOf(big.id)).toEqual([expect.objectContaining({ name: "Hana Lee", email: null })]);
+  });
+
+  it("searches a campaign's good fits that have nobody its first step reaches, best first, once a month", async () => {
+    const { company, campaign } = await setup({ channel: "linkedin_invite" });
+    const covered = await company("Covered", 95);
+    await db.insert(schema.people).values({ companyId: covered.id, name: "Cora Covered", title: "CTO", linkedinUrl: `https://www.linkedin.com/in/cora-${n}`, source: "manual" });
+    const empty = await company("Empty", 92);
+    const engineers = await company("Engineers", 80);
+    // Reachable, but not someone who buys.
+    await db.insert(schema.people).values({ companyId: engineers.id, name: "Ian Engineer", title: "iOS Engineer", linkedinUrl: `https://www.linkedin.com/in/ian-${n}`, source: "manual" });
+    await company("Weak", 40);
+    harness.webPeople[empty.name] = [{ name: "Wes Lead", title: "Head of Platform", linkedinUrl: `https://www.linkedin.com/in/wes-${n}` }];
+    harness.webPeople[engineers.name] = [{ name: "Ena Boss", title: "VP Engineering", linkedinUrl: `https://www.linkedin.com/in/ena-${n}` }];
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 2, searchable: 2 });
+    const searchedBefore = harness.webPeopleSearches.length;
+
+    const result = await engine.findPeopleForCampaign(campaign.id, Date.now() + 60_000);
+    expect(result).toEqual({ searched: 2, added: 2, reachable: 2, emails: 0, left: 0, problems: [] });
+    expect(harness.webPeopleSearches.slice(searchedBefore)).toEqual([empty.name, engineers.name]);
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 0, searchable: 0 });
+    // They're candidates now, not enrolled.
+    expect((await staffOf(empty.id))[0]).toMatchObject({ name: "Wes Lead", campaignId: null, stage: "new" });
+
+    // Still short (nobody found) but searched this month: not again.
+    harness.webPeople[empty.name] = [];
+    await db.delete(schema.people).where(eq(schema.people.companyId, empty.id));
+    expect(await engine.findPeopleForCampaign(campaign.id, Date.now() + 60_000)).toMatchObject({ searched: 0 });
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 1, searchable: 0 });
+  });
+
+  it("looks up verified emails for the deciders and champions at good fits an email campaign can't reach yet", async () => {
+    const { company, campaign } = await setup({ channel: "email" });
+    // Searched this month already (say, for the LinkedIn campaign), and still nobody to email.
+    const earlier = await company("Earlier", 95);
+    await db
+      .update(schema.companies)
+      .set({ metadata: { peopleSearchedAt: new Date().toISOString(), webPeopleSearchedAt: new Date().toISOString() } })
+      .where(eq(schema.companies.id, earlier.id));
+    await db.insert(schema.people).values({ companyId: earlier.id, name: "Pam", title: "CTO", source: "find-people", metadata: { apolloId: "ccccccccccccccccccccccc0" } });
+    const mailer = await company("Mailer", 90);
+    harness.apolloPeople = [
+      { name: "Mo", title: "CTO", apolloId: "ccccccccccccccccccccccc1", apolloHasEmail: true },
+      { name: "Ned", title: "iOS Engineer", apolloId: "ccccccccccccccccccccccc2", apolloHasEmail: true },
+    ];
+    process.env.APOLLO_API_KEY = "test-key";
+    const lookups = harness.apolloLookups;
+    expect(await engine.findPeopleForCampaign(campaign.id, Date.now() + 60_000)).toMatchObject({ searched: 1, added: 2, emails: 2, reachable: 2 });
+    // Deciders only, best fit first; the iOS engineer isn't worth a credit.
+    expect(harness.apolloLookups - lookups).toBe(2);
+    expect((await staffOf(earlier.id))[0]).toMatchObject({ name: "Pam Fullname", email: `pam@earlier${n}.dev` });
+    const staff = await staffOf(mailer.id);
+    expect(staff.find((row) => row.name === "Mo Fullname")).toMatchObject({ email: `mo@mailer${n}.dev`, emailStatus: "found" });
+    expect(staff.find((row) => row.name === "Ned")).toMatchObject({ email: null });
   });
 });
 

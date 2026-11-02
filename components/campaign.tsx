@@ -6,11 +6,11 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { launchCampaignAction, previewSequenceAction } from "@/app/(app)/actions";
+import { findCampaignPeopleAction, launchCampaignAction, previewSequenceAction } from "@/app/(app)/actions";
 import { PeopleTable } from "@/components/people";
 import { SourceList } from "@/components/today";
 import { Button, Section, Select, Status } from "@/components/ui";
-import { CHANNEL_LABELS } from "@/lib/domain";
+import { CHANNEL_LABELS, type Channel } from "@/lib/domain";
 import type { CampaignData } from "@/lib/queries";
 
 type Preview = Awaited<ReturnType<typeof previewSequenceAction>> extends infer R ? (R extends { ok: true; data: infer D } ? D : never) : never;
@@ -111,7 +111,21 @@ export function CampaignView({
 
       <Section
         title="Best next candidates"
-        description={`The highest-ranked people ${data.categories.length ? `in ${data.categories.map((category) => category.name).join(", ")} ` : ""}not in any sequence and not already in touch with you. Enrolling drafts the first step on Today; nothing sends until you approve it.`}
+        description={
+          <>
+            The highest-ranked people {data.categories.length ? `in ${data.categories.map((category) => category.name).join(", ")} ` : ""}not in any sequence
+            and not already in touch with you. Enrolling drafts the first step on Today; nothing sends until you approve it.
+            <ShortOfPeople {...data.shortOfPeople} channel={campaign.steps[0]?.channel} apollo={apollo} />
+          </>
+        }
+        action={
+          <FindPeopleButton
+            campaignId={campaign.id}
+            channel={campaign.steps[0]?.channel}
+            // With nothing left to search, an email campaign can still look up addresses.
+            disabled={!data.shortOfPeople.searchable && !(campaign.steps[0]?.channel === "email" && apollo && data.shortOfPeople.companies)}
+          />
+        }
       >
         <PeopleTable
           rows={suggestions}
@@ -127,6 +141,45 @@ export function CampaignView({
         />
       </Section>
     </div>
+  );
+}
+
+const reachedBy = (channel: Channel | undefined) => (channel === "email" ? "by email" : channel === "x_dm" ? "on X" : "on LinkedIn");
+
+function ShortOfPeople({ companies, searchable, channel, apollo }: { companies: number; searchable: number; channel: Channel | undefined; apollo: boolean }) {
+  if (!companies) return null;
+  const lookups = channel === "email" && apollo ? "looks up to 5 verified emails there (an Apollo credit each)" : null;
+  return (
+    <span className="mt-1 block">
+      {companies} good-fit {companies === 1 ? "company has" : "companies have"} nobody who decides or champions that you can reach {reachedBy(channel)}.{" "}
+      {searchable
+        ? `Find people searches YC, Apollo and the web for ${searchable === companies ? "them" : `the ${searchable} not searched this month`}, best fit first${lookups ? `, then ${lookups}` : ""}.`
+        : `All were searched this month${lookups ? `; Find people still ${lookups}` : ""}. Add someone by hand or run a LinkedIn search from a company's page.`}
+    </span>
+  );
+}
+
+// Adds people to the CRM; enrolling them is still a choice made below.
+function FindPeopleButton({ campaignId, channel, disabled }: { campaignId: string; channel: Channel | undefined; disabled: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const find = () =>
+    startTransition(async () => {
+      const result = await findCampaignPeopleAction(campaignId);
+      if (!result.ok) return void toast.error(result.error);
+      const { searched, added, reachable, emails, left, problems } = result.data;
+      toast.success(
+        `Searched ${searched} ${searched === 1 ? "company" : "companies"}: ${added} new ${added === 1 ? "person" : "people"}, ${reachable} more you can reach ${reachedBy(channel)}.${
+          emails ? ` ${emails} verified email${emails === 1 ? "" : "s"}.` : ""
+        }${left ? ` ${left} more to search; click again.` : ""}`,
+      );
+      if (problems.length) toast.warning(problems.join(" · "));
+      router.refresh();
+    });
+  return (
+    <Button size="sm" variant="primary" disabled={pending || disabled} onClick={find}>
+      {pending ? "Finding people… (a minute or two)" : "Find people"}
+    </Button>
   );
 }
 

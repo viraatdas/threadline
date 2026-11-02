@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { draftStep, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
+import { draftStep, findPeopleOnWeb, researchCompany, searchWeb, type DraftCrm } from "@/lib/ai";
 import { getDatabase } from "@/lib/db/client";
 import {
   campaigns,
@@ -22,7 +22,7 @@ import {
   type Person,
 } from "@/lib/db/schema";
 import { describeFunding, describeInTouch, LINKEDIN_CHANNELS, readInTouch, type Channel, type DraftSource, type InTouch, type Product } from "@/lib/domain";
-import { fileCompanies, fitView, loadFits, pickFit } from "@/lib/fits";
+import { companiesShortOfPeople, fileCompanies, FIT_FOR_PEOPLE, fitView, loadFits, pickFit } from "@/lib/fits";
 import { GmailClient } from "@/lib/gmail";
 import { ingest, upsertPerson } from "@/lib/ingest";
 import {
@@ -44,7 +44,7 @@ import { checkOrgForMacCi } from "@/lib/sources/github";
 import type { FoundPerson } from "@/lib/sources/types";
 import { fetchWebsite } from "@/lib/sources/website";
 import { fetchYcCompany, searchYcDirectory } from "@/lib/sources/yc";
-import { rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf } from "@/lib/rank";
+import { rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, unreachableOn } from "@/lib/rank";
 import { loadProducts } from "@/lib/seed";
 import {
   loadApiKey,
@@ -179,19 +179,28 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
       await ingest({ source: "yc", warnings: [], companies: [{ ...yc, people: [] }] });
     }
   }
+  // The key stakeholders for every project it's filed in: each persona's
+  // titles first, then those research named.
+  const companyFits = (await loadFits([company.id])).get(company.id) ?? [];
+  const titles = [
+    ...new Set([...companyFits.flatMap((fit) => fit.persona?.targetTitles ?? []), ...companyFits.flatMap((fit) => fit.targetTitles)]),
+  ].slice(0, 12);
   const apolloKey = await loadApiKey("apollo");
   if (apolloKey && company.domain) {
-    // The key stakeholders for every project it's filed in: each persona's
-    // titles first, then those research named.
-    const companyFits = (await loadFits([company.id])).get(company.id) ?? [];
-    const titles = [
-      ...new Set([...companyFits.flatMap((fit) => fit.persona?.targetTitles ?? []), ...companyFits.flatMap((fit) => fit.targetTitles)]),
-    ].slice(0, 12);
     try {
       found.push(...(await apolloFindPeople({ apiKey: apolloKey, domain: company.domain, limit: 6, ...(titles.length ? { titles } : {}) })));
     } catch (error) {
       notes.push(error instanceof Error ? error.message : "Apollo search failed.");
     }
+  }
+  // The open web, mostly LinkedIn profiles: full names, titles and profile
+  // links, without using the owner's LinkedIn account.
+  const webPeople = await findPeopleOnWeb({ company, titles }).catch((error: unknown) => {
+    notes.push(`Web search for people: ${describeError(error)}`);
+    return null;
+  });
+  for (const person of webPeople ?? []) {
+    found.push({ name: person.name, ...(person.title ? { title: person.title } : {}), ...(person.linkedinUrl ? { linkedinUrl: person.linkedinUrl } : {}) });
   }
   const pendingSearch = typeof company.metadata.linkedinSearchRun === "string" ? company.metadata.linkedinSearchRun : null;
   if ((found.length < 2 || pendingSearch) && options.linkedin !== false) {
@@ -223,20 +232,26 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   if (!found.length && !notes.length) {
     notes.push("No people found. Connect LinkedIn or add an Apollo key in Settings, or add someone by hand.");
   }
+  const searchedAt = new Date().toISOString();
   await database
     .update(companies)
-    .set({ metadata: sql`${companies.metadata} || ${JSON.stringify({ peopleSearchedAt: new Date().toISOString() })}::jsonb` })
+    .set({
+      metadata: sql`${companies.metadata} || ${JSON.stringify({ peopleSearchedAt: searchedAt, ...(webPeople ? { webPeopleSearchedAt: searchedAt } : {}) })}::jsonb`,
+    })
     .where(eq(companies.id, company.id));
 
+  const everyone = dedupePeople(found);
+  await completeFirstNames(company.id, everyone);
   const acceptsMail = company.domain ? await domainAcceptsMail(company.domain) : false;
   let added = 0;
-  for (const person of dedupePeople(found)) {
+  for (const person of everyone) {
     let email = person.email;
     let emailStatus = person.emailStatus;
-    // Only a full name is worth guessing from: Apollo's search gives first
-    // names only (its lookup by id finds the real address), and first@ at a
-    // large company reaches the wrong person.
-    if (!email && company.domain && acceptsMail && !person.apolloId && person.name.trim().split(/\s+/).length >= 2) {
+    // Only a full name at a small company is worth guessing from: Apollo's
+    // search gives first names only (its lookup by id finds the real
+    // address), and first@ at a large company reaches the wrong person.
+    const small = !company.teamSize || company.teamSize <= 50;
+    if (!email && company.domain && acceptsMail && small && !person.apolloId && person.name.trim().split(/\s+/).length >= 2) {
       const guessed = guessEmail(person.name, company.domain);
       if (guessed) {
         email = guessed;
@@ -256,7 +271,120 @@ function dedupePeople(found: FoundPerson[]) {
     const key = person.linkedinUrl ? normalizeLinkedinUrl(person.linkedinUrl) : person.name.toLowerCase();
     seen.set(key, { ...seen.get(key), ...person });
   }
-  return [...seen.values()];
+  // Apollo's search hides last names: its "Jane" is the "Jane Doe" another
+  // source found in the same kind of role, when she is the only one.
+  const people = [...seen.values()];
+  const firstNameOnly = people.filter((person) => !/\s/.test(person.name.trim()));
+  const merged = new Set<FoundPerson>();
+  for (const short of firstNameOnly) {
+    const full = fullNameFor(short, people);
+    if (!full) continue;
+    Object.assign(full, { ...short, ...full, title: full.title ?? short.title });
+    merged.add(short);
+  }
+  return people.filter((person) => !merged.has(person));
+}
+
+function fullNameFor<T extends { name: string; title?: string | null | undefined }>(short: { name: string; title?: string | null | undefined }, candidates: T[]) {
+  const first = short.name.trim().toLowerCase();
+  const role = stakeholderOf(short.title);
+  const matches = candidates.filter(
+    (person) =>
+      /\s/.test(person.name.trim()) &&
+      person.name.trim().toLowerCase().split(/\s+/)[0] === first &&
+      (!short.title || !person.title || (role !== "other" && role !== "unknown" && stakeholderOf(person.title) === role)),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+// Someone on file by first name only (an Apollo search result) becomes the
+// full name a search just found for them, so they stay one person.
+async function completeFirstNames(companyId: string, found: FoundPerson[]) {
+  const database = getDatabase();
+  const onFile = await database.select({ id: people.id, name: people.name, title: people.title }).from(people).where(eq(people.companyId, companyId));
+  const names = new Set(onFile.map((person) => person.name.trim().toLowerCase()));
+  for (const short of onFile.filter((person) => !/\s/.test(person.name.trim()))) {
+    const full = fullNameFor(short, found);
+    if (!full || names.has(full.name.trim().toLowerCase())) continue;
+    names.add(full.name.trim().toLowerCase());
+    await database.update(people).set({ name: full.name, updatedAt: new Date() }).where(eq(people.id, short.id));
+  }
+}
+
+// A campaign's "Find people": the good-fit companies its candidates come
+// from (its personas', or its whole project's) with nobody its first step can
+// reach who decides or champions, best fit first, searched a few at a time
+// until the deadline. For an email-first campaign it then looks up verified
+// emails (Apollo, a credit each) for the deciders and champions at good fits
+// still short of someone to email. Only adds people to the CRM: never enrolls
+// or contacts anyone.
+const CAMPAIGN_SEARCH_MAX = 12;
+const CAMPAIGN_EMAIL_LOOKUPS = 5;
+
+export async function findPeopleForCampaign(campaignId: string, deadline: number) {
+  const database = getDatabase();
+  const [campaign] = await database.select().from(campaigns).where(eq(campaigns.id, campaignId)).limit(1);
+  if (!campaign) throw new Error("Campaign not found.");
+  const sourcing = await database.select({ id: categories.id }).from(categories).where(eq(categories.campaignId, campaignId));
+  const channel = campaign.steps[0]?.channel;
+  const scope = { projectId: campaign.projectId, categoryIds: sourcing.map((category) => category.id), channel };
+  const start = await companiesShortOfPeople(scope);
+  const queue = start.searchable.slice(0, CAMPAIGN_SEARCH_MAX);
+  const reachable = async () => {
+    if (!start.short.length || !channel) return 0;
+    const staff = await database.select().from(people).where(and(inArray(people.companyId, start.short), ne(people.stage, "closed")));
+    return staff.filter((person) => !unreachableOn(person, channel)).length;
+  };
+  const before = await reachable();
+  const problems: string[] = [];
+  let searched = 0;
+  let added = 0;
+  // Three at a time: each is a YC page, an Apollo search and a web search.
+  for (let at = 0; at < queue.length && Date.now() < deadline; at += 3) {
+    const results = await Promise.all(
+      queue.slice(at, at + 3).map((id) => findPeopleForCompany(id, { linkedin: false }).catch((error: unknown) => ({ added: 0, notes: [describeError(error)] }))),
+    );
+    for (const result of results) {
+      searched += 1;
+      added += result.added;
+      problems.push(...result.notes.filter((note) => !note.startsWith("No people found")));
+    }
+  }
+
+  // Every good fit still short of someone to email, searched now or before.
+  const after = await companiesShortOfPeople(scope);
+  let emails = 0;
+  if (channel === "email" && (await loadApiKey("apollo"))) {
+    const short = after.short;
+    const lacking = short.length
+      ? await database
+          .select()
+          .from(people)
+          .where(
+            and(
+              inArray(people.companyId, short),
+              eq(people.stage, "new"),
+              or(isNull(people.email), eq(people.emailStatus, "guessed")),
+              sql`${people.metadata}->>'apolloCheckedAt' is null`,
+              sql`coalesce(${people.metadata}->>'apolloHasEmail', 'true') <> 'false'`,
+            ),
+          )
+      : [];
+    const fitOrder = (companyId: string | null) => short.indexOf(companyId ?? "");
+    const worth = lacking
+      .filter((person) => ["decider", "champion"].includes(stakeholderOf(person.title)))
+      .sort((a, b) => fitOrder(a.companyId) - fitOrder(b.companyId));
+    for (const person of worth.slice(0, CAMPAIGN_EMAIL_LOOKUPS)) {
+      if (Date.now() >= deadline) break;
+      try {
+        if (await revealEmail(person.id)) emails += 1;
+      } catch (error) {
+        problems.push(`Apollo email lookup: ${describeError(error)}`);
+        break;
+      }
+    }
+  }
+  return { searched, added, reachable: (await reachable()) - before, emails, left: after.searchable.length, problems: [...new Set(problems)].slice(0, 3) };
 }
 
 export async function revealEmail(personId: string) {
@@ -902,12 +1030,6 @@ async function collectActivityReads(): Promise<number> {
   return read;
 }
 
-function unreachableOn(person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl">, channel: Channel) {
-  if (channel === "email") return !person.email || person.emailStatus === "bounced" ? "No usable email address" : null;
-  if (channel === "x_dm") return person.twitterUrl ? null : "No X profile";
-  return person.linkedinUrl ? null : "No LinkedIn profile";
-}
-
 // What a campaign would send this person, step by step, assuming no reply.
 // Nothing is saved: it is for reading a campaign before launching it.
 export async function previewSequence(campaignId: string, personId: string) {
@@ -1429,15 +1551,14 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
 // ── Keeping the CRM full ─────────────────────────────────────────────────────
 // Between visits the hourly job sources companies into each category from its
 // audience, researches them, looks up size and funding for good fits, finds
-// their people (YC founder pages and Apollo search; LinkedIn searches stay on
-// the owner's click) and looks up a few verified emails for the best-ranked
-// deciders and champions. Bounded per run and per day. It never enrolls or
-// contacts anyone.
+// people at those with nobody to write to (YC founder pages, Apollo search and
+// a web search; LinkedIn searches stay on the owner's click) and looks up a
+// few verified emails for the best-ranked deciders and champions. Bounded per
+// run and per day. It never enrolls or contacts anyone.
 const RESEARCH_PER_RUN = 8;
-const PEOPLE_PER_RUN = 3;
+const PEOPLE_PER_RUN = 4;
 const APOLLO_LOOKUPS_PER_DAY = 10;
 const APOLLO_COMPANIES_PER_DAY = 10;
-const FIT_FOR_PEOPLE = 60;
 
 export async function fillPipeline(deadline: number) {
   const database = getDatabase();
@@ -1519,19 +1640,9 @@ export async function fillPipeline(deadline: number) {
     }
   }
 
-  const needPeople = await database
-    .select({ id: companies.id })
-    .from(companies)
-    .where(
-      and(
-        goodFit,
-        sql`${companies.metadata}->>'peopleSearchedAt' is null`,
-        sql`not exists (select 1 from people p where p.company_id = "companies"."id")`,
-      ),
-    )
-    .orderBy(bestFit)
-    .limit(PEOPLE_PER_RUN);
-  for (const { id } of needPeople) {
+  // Good fits with no decider or champion to write to by email or LinkedIn.
+  const { searchable: needPeople } = await companiesShortOfPeople({});
+  for (const id of needPeople.slice(0, PEOPLE_PER_RUN)) {
     if (!inTime()) break;
     try {
       const result = await findPeopleForCompany(id, { linkedin: false });

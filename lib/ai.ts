@@ -308,6 +308,55 @@ export async function searchWeb(input: {
     .map((finding) => ({ fact: clip(finding.fact.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"), 300), url: finding.url.slice(0, 500), date: finding.date! }));
 }
 
+// The people to contact at a company, from public pages (mostly LinkedIn
+// profiles). Like searchWeb, a person survives only when their source is
+// among the search's citations, and a LinkedIn URL only when it was cited
+// itself, so neither a person nor a profile can be invented. Full names only.
+export interface WebPerson {
+  name: string;
+  title: string | null;
+  linkedinUrl: string | null;
+}
+
+const webPeopleSchema = z.object({
+  people: z.array(z.object({ name: z.string(), title: z.string().nullable(), linkedinUrl: z.string().nullable(), sourceUrl: z.string() })),
+});
+
+// null when there's no web search to run.
+export async function findPeopleOnWeb(input: { company: Pick<Company, "name" | "domain">; titles: string[] }): Promise<WebPerson[] | null> {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) return null;
+  const { company } = input;
+  const titles = input.titles.length ? input.titles.slice(0, 6) : ["founder", "CTO", "VP or head of engineering"];
+  const result = await generateText({
+    model: createOpenRouter({ apiKey, appName: "Offstage Outbound" }).chat(RESEARCH_MODEL, { plugins: [{ id: "web", max_results: 8 }] }),
+    output: Output.object({ schema: webPeopleSchema }),
+    // The search runs on the user message, so it is only the query.
+    system: [
+      `You list the people who currently work at ${company.name}${company.domain ? ` (${company.domain})` : ""}, from the search results.`,
+      "Only people a source shows working there now; skip former employees, people at companies with a similar name, and anyone whose employer you can't tell.",
+      "For each: full name, their current title there, their LinkedIn profile url (linkedin.com/in/…) when a source is that profile, and the url of the source that shows them. Most senior relevant people first, at most 8.",
+    ].join("\n"),
+    prompt: `${company.name}${company.domain ? ` ${company.domain}` : ""} ${titles.join(", ")} LinkedIn`,
+  });
+  const cited = new Set(result.sources.flatMap((source) => (source.sourceType === "url" ? [urlKey(source.url)] : [])));
+  const isCited = (url: string | null) => {
+    const key = url ? urlKey(url) : null;
+    return key !== null && cited.has(key);
+  };
+  const seen = new Set<string>();
+  return (result.output?.people ?? []).flatMap((person) => {
+    const name = clip(person.name.replace(/\s*\(.*?\)\s*/g, " "), 120);
+    const linkedinUrl = person.linkedinUrl && /^https?:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/in\/[^/?#\s]+/i.test(person.linkedinUrl) && isCited(person.linkedinUrl) ? person.linkedinUrl.split(/[?#]/)[0]!.slice(0, 300) : null;
+    if (!linkedinUrl && !isCited(person.sourceUrl)) return [];
+    if (name.split(/\s+/).length < 2 || seen.has(name.toLowerCase())) return [];
+    seen.add(name.toLowerCase());
+    // "VP Engineering at Acme" says the company twice on the record.
+    const title = person.title?.replace(new RegExp(`\\s+(?:at|@)\\s+${company.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w).*$`, "i"), "");
+    return [{ name, title: title ? clip(title, 120) : null, linkedinUrl }];
+  }).slice(0, 8);
+}
+
 
 // ── Personas ─────────────────────────────────────────────────────────────────
 // Ideas for the owner, who defines personas themselves: each suggestion only

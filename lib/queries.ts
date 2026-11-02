@@ -5,7 +5,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte,
 import { getDatabase } from "@/lib/db/client";
 import { campaigns, categories, companies, fits, messages, people, projects, signals, type Person } from "@/lib/db/schema";
 import { CHANNEL_LABELS, companyPipeline, readInTouch, type Channel } from "@/lib/domain";
-import { fitView, loadFits, pickFit, type FitRow } from "@/lib/fits";
+import { companiesShortOfPeople, fitView, loadFits, pickFit, type FitRow } from "@/lib/fits";
 import { LinkedinClient, workerConfig } from "@/lib/linkedin";
 import { learnLifts, rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, type GroupStat, type Stakeholder } from "@/lib/rank";
 import { ensureDefaults } from "@/lib/seed";
@@ -462,7 +462,7 @@ export async function loadCampaign(id: string) {
     .orderBy(asc(categories.createdAt));
   // Candidates come from the personas that enroll here (the whole project,
   // when none do), ranked by how well this campaign's first step reaches them.
-  const [members, suggestions] = await Promise.all([
+  const [members, suggestions, short] = await Promise.all([
     loadPeople({ projectId: campaign.projectId, view: "all", campaignId: id }),
     loadPeople({
       projectId: campaign.projectId,
@@ -471,8 +471,16 @@ export async function loadCampaign(id: string) {
       categoryIds: sourcing.map((category) => category.id),
       opensWith: campaign.steps[0]?.channel,
     }),
+    // Good fits where nobody its first step reaches decides or champions.
+    companiesShortOfPeople({ projectId: campaign.projectId, categoryIds: sourcing.map((category) => category.id), channel: campaign.steps[0]?.channel }),
   ]);
-  return { campaign, members: members.rows, suggestions: suggestions.rows, categories: sourcing };
+  return {
+    campaign,
+    members: members.rows,
+    suggestions: suggestions.rows,
+    categories: sourcing,
+    shortOfPeople: { companies: short.short.length, searchable: short.searchable.length },
+  };
 }
 
 export type CampaignData = NonNullable<Awaited<ReturnType<typeof loadCampaign>>>;

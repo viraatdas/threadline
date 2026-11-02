@@ -15,6 +15,7 @@ import { campaignStepSchema, parseTitles, PERSON_STAGES, productSchema, settings
 import {
   enrichCompany,
   enroll,
+  findPeopleForCampaign,
   findPeopleForCompany,
   launchCampaign,
   previewSequence,
@@ -421,6 +422,12 @@ export async function launchCampaignAction(campaignId: string, launch: boolean) 
     return { drafted: 0, heldBack: [] as string[], enrolled: 0, waiting: 0 };
   }, ["/", "/campaigns", "/campaigns/[id]", "/projects/[id]", "/people"]);
   return withHeldBack(result);
+}
+
+// Finds people at the campaign's good-fit companies that have nobody its
+// first step reaches. Stops in time to answer within the page's 300s.
+export async function findCampaignPeopleAction(campaignId: string) {
+  return run(() => findPeopleForCampaign(uuid.parse(campaignId), Date.now() + 200_000), ["/campaigns/[id]", "/people"]);
 }
 
 // What the campaign would send one person, every step, without saving or

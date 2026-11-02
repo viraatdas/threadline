@@ -92,8 +92,18 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    (or the one asked for) and writes that fit's hook. Drafts use the fit of
    the campaign's project.
 3. **Find people** (`findPeopleForCompany`): YC founder page → Apollo (if key)
-   → LinkedIn search (if connected, only when <2 found). Missing emails get a
-   `first@domain` guess (only if the domain has MX), marked `guessed`.
+   → a web search (`findPeopleOnWeb`: full names, titles and LinkedIn profile
+   URLs, kept only when the search cited them) → LinkedIn search (if
+   connected, only when <2 found). Apollo's first-name-only "Jane" and the
+   web's "Jane Doe" in the same kind of role become one person
+   (`dedupePeople`, `completeFirstNames`). Missing emails get a
+   `first@domain` guess (full names at companies of ≤50 with MX only), marked
+   `guessed`. A campaign's **Find people** (`findPeopleForCampaign`) runs this
+   for its good fits (60+, its personas' or its project's) that have no
+   decider or champion its first step reaches (`companiesShortOfPeople`;
+   each company at most once a month), best fit first, then for an
+   email-first campaign looks up up to 5 Apollo emails for deciders and
+   champions at fits still short. It never enrolls.
 4. **Enroll** first holds back anyone another project is talking to
    (`sortByProject`): in another project's sequence (always; stop it first), or
    written to for another project in the last 30 days (unless "Include
@@ -133,7 +143,8 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    look up size and funding for companies scoring 60+ in any project (Apollo organization lookup, one
    credit each, 10/day, `runtime.apolloCompanyLookups`; a company Apollo
    doesn't know is stamped `metadata.apolloUnknown` and not asked again), find
-   people (YC + Apollo search, no LinkedIn) for up to 3 companies scoring 60+,
+   people (YC + Apollo + web search, no LinkedIn) for up to 4 companies scoring 60+
+   with no decider or champion to email or LinkedIn (`companiesShortOfPeople`),
    and look up Apollo emails for the best deciders/champions (10/day,
    `runtime.apolloLookups`). Never enrolls or sends. Counts land in
    `runtime.lastFill`, shown on People.
