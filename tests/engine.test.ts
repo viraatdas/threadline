@@ -822,7 +822,7 @@ describe("hourly fill", () => {
       const first = await engine.fillPipeline(Date.now() + 60_000);
       expect(first).toMatchObject({ sourced: 1, researched: 1, problems: [] });
       expect(harness.exaCompanySearches).toHaveLength(1);
-      expect(harness.exaCompanySearches[0]!.query).toMatch(/^Teams shipping iOS apps\. /);
+      expect(harness.exaCompanySearches[0]!.query).toBe("Startups and small companies (under 200 people) whose own product is ios");
       expect(harness.exaCompanySearches[0]!.excludeDomains).toContain("sourced.dev");
       const [found] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "exafound.dev"));
       expect(await fitsOf(found!.id)).toEqual([expect.objectContaining({ categoryId: category!.id, score: 88 })]);

@@ -153,7 +153,7 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    as "Needs attention" on Today, as does a refresh older than 3h.
 8. **Hourly fill** (cron only, `fillPipeline`, bounded to ~230s): source each
    active category's `audience` from the YC directory daily, plus up to 25
-   companies matching its description from Exa (if key; `exaFindCompanies`,
+   companies whose product matches its audience from Exa (if key; `exaFindCompanies`,
    leaving out every domain on file so each day's are new), filed under that
    persona; research up to 8 unresearched fits (each against its own project),
    look up size and funding for companies scoring 60+ in any project (Apollo organization lookup, one

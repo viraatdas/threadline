@@ -1856,7 +1856,9 @@ export async function fillPipeline(deadline: number) {
       try {
         const fromExa = await exaFindCompanies({
           apiKey: exaKey,
-          query: `${category.description ?? category.name} Startups and small companies, under 200 people.`,
+          // The audience's product phrases, not the persona's pain: "running Mac
+          // CI" finds Mac CI vendors, "whose own product is ios, macos…" app makers.
+          query: `Startups and small companies (under 200 people) whose own product is ${query}`,
           limit: EXA_COMPANIES_PER_DAY,
           excludeDomains: known,
         });
