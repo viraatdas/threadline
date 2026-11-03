@@ -91,6 +91,9 @@ describe("exa", () => {
           // Not a profile.
           { url: "https://acme.io/team", title: "Our team", entities: [person("Eve Eng", [{ title: "CTO", company: "Acme" }])] },
           { url: "https://linkedin.com/in/fay", title: "Fay", entities: [person("Fay", [{ title: "Founder", company: "Acme" }])] },
+          // A company whose name merely starts with "Acme".
+          { url: "https://linkedin.com/in/gil", title: "Gil Ross", entities: [person("Gil Ross", [{ title: "CTO", company: "Acme Robotics" }])] },
+          { url: "https://linkedin.com/in/hal", title: "Hal Ito", entities: [person("Hal Ito", [{ title: "Founder", company: "Acme Labs (YC S24)" }])] },
         ],
       });
     });
@@ -98,7 +101,15 @@ describe("exa", () => {
     expect(people).toEqual([
       { name: "Ada Lovelace", title: "CTO", linkedinUrl: "https://www.linkedin.com/in/ada", location: "San Francisco, California" },
       { name: "Cy Coder", title: "Head of Mobile", linkedinUrl: "https://linkedin.com/in/cy" },
+      { name: "Hal Ito", title: "Founder", linkedinUrl: "https://linkedin.com/in/hal", location: "San Francisco, California" },
     ]);
+  });
+
+  it("keeps no one when more people match than the company has staff", async () => {
+    const cto = (n: number) => ({ url: `https://linkedin.com/in/cto-${n}`, title: "x", entities: [person(`Cto Number${n}`, [{ title: "CTO", company: "Neural" }])] });
+    const fetch = fakeFetch(() => json({ results: [cto(1), cto(2), cto(3), cto(4)] }));
+    await expect(exaFindPeople({ apiKey: "k", company: { name: "Neural", teamSize: 1 }, titles: ["CTO"], fetch })).resolves.toEqual([]);
+    await expect(exaFindPeople({ apiKey: "k", company: { name: "Neural", teamSize: 30 }, titles: ["CTO"], fetch })).resolves.toHaveLength(4);
   });
 
   it("throws a safe error with the status only", async () => {

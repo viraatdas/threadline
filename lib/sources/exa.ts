@@ -149,11 +149,19 @@ export async function exaFindCompanies(options: {
   return { source: "exa", companies, warnings: [] };
 }
 
-// Lower case, letters and digits only: "Acme, Inc." → "acmeinc".
-const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+// The name without legal suffixes or asides: "Acme Labs, Inc. (YC S24)" → "acme".
+// Not a prefix match: "Neural" isn't "Neural Magic".
+const SUFFIXES = new Set(
+  "inc llc ltd limited gmbh co corp corporation company labs lab technologies technology software hq io ai app apps group international sa ag bv oy ab plc pty srl sas".split(" "),
+);
+const coreName = (value: string) => {
+  const words = value.toLowerCase().replace(/\([^)]*\)/g, " ").split(/[^a-z0-9]+/).filter(Boolean);
+  while (words.length > 1 && SUFFIXES.has(words.at(-1)!)) words.pop();
+  return words.join("");
+};
 const sameCompany = (a: string, b: string) => {
-  const [x, y] = [squash(a), squash(b)];
-  return x.length >= 3 && y.length >= 3 && (x === y || x.startsWith(y) || y.startsWith(x));
+  const name = coreName(a);
+  return name.length >= 2 && name === coreName(b);
 };
 const fullName = (name: string) => name.trim().split(/\s+/).length >= 2;
 
@@ -164,7 +172,7 @@ const fullName = (name: string) => name.trim().split(/\s+/).length >= 2;
  */
 export async function exaFindPeople(options: {
   apiKey: string;
-  company: { name: string; domain?: string | null };
+  company: { name: string; domain?: string | null; teamSize?: number | null };
   titles: string[];
   limit?: number;
   fetch?: FetchLike;
@@ -209,5 +217,9 @@ export async function exaFindPeople(options: {
     const location = clip(entity?.location, 120);
     people.push({ name, ...(title ? { title } : {}), linkedinUrl: profile, ...(location ? { location } : {}) });
   }
+  // More people "at Neural" than Neural has staff: other companies share the
+  // name, and there's no telling which, if any, of them work here.
+  const staff = options.company.teamSize;
+  if (staff && people.length > Math.max(2, staff * 2)) return [];
   return people;
 }
