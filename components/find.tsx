@@ -40,14 +40,11 @@ export function Find({
   const [category, setCategory] = useState(initialCategory);
   return (
     <CategoryContext value={category}>
-      <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Find</h1>
-          <p className="mt-2 max-w-2xl text-[14px] leading-6 text-ink-muted">
-            Pull in companies that look like they need a Mac for CI or agents. Every source adds companies with the evidence
-            that surfaced them; nothing is contacted until you enroll someone and approve the message.
-          </p>
-        </div>
+      <div className="flex flex-col gap-3 pt-5 pb-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="max-w-2xl text-[13px] leading-6 text-ink-muted">
+          Each source adds companies with the evidence that surfaced them. The hourly job also adds new ones for each
+          persona from the YC directory and Exa. Nothing is contacted until you enroll someone and approve the message.
+        </p>
         {categories.length ? (
           <label className="flex shrink-0 items-center gap-2 text-[13px] text-ink-muted">
             Add to
@@ -75,7 +72,7 @@ export function Find({
           ) : (
             <p className="text-[13px] text-ink-muted">
               Needs a GitHub token (read-only, public repos).{" "}
-              <Link href="/settings#keys" className="font-medium text-accent-strong hover:underline">
+              <Link href="/settings?tab=sources" className="font-medium text-accent-strong hover:underline">
                 Add one in Settings
               </Link>{" "}
               or run <code className="rounded bg-surface-subtle px-1">pnpm scout github</code> locally.
@@ -331,10 +328,10 @@ function Result({ summary }: { summary: Summary | null }) {
           </Button>
         ) : null}
         <Link
-          href="/prospects?view=unresearched"
+          href="/find?view=unresearched"
           className="inline-flex h-8 items-center px-2 text-[12px] font-medium text-accent-strong hover:underline"
         >
-          Review in Prospects →
+          Review in Companies →
         </Link>
       </div>
     </div>

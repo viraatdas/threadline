@@ -13,6 +13,15 @@ import { listConnections, loadApiKey, loadRuntimeState, loadSettings } from "@/l
 
 const DAY = 24 * 60 * 60 * 1000;
 
+// Drafts waiting on Today, for the sidebar's count.
+export async function countTodayDrafts() {
+  const [row] = await getDatabase()
+    .select({ count: sql<number>`count(*)::int` })
+    .from(messages)
+    .where(and(eq(messages.direction, "out"), eq(messages.status, "draft"), or(isNull(messages.dueAt), lte(messages.dueAt, new Date()))));
+  return row?.count ?? 0;
+}
+
 export async function loadToday() {
   const database = getDatabase();
   const now = new Date();
@@ -172,6 +181,8 @@ export async function loadProspects(filters: {
       id: companies.id,
       name: companies.name,
       domain: companies.domain,
+      website: companies.website,
+      linkedinUrl: companies.linkedinUrl,
       location: companies.location,
       teamSize: companies.teamSize,
       engineers: companies.engineers,
@@ -220,7 +231,7 @@ export async function loadProspects(filters: {
     .limit(300);
 
   const ids = rows.map((row) => row.id);
-  const [staff, fitsByCompany, { lifts }] = await Promise.all([
+  const [staff, fitsByCompany, { lifts }, evidence] = await Promise.all([
     ids.length
       ? database
           .select({
@@ -240,7 +251,20 @@ export async function loadProspects(filters: {
       : [],
     loadFits(ids),
     loadLearning(),
+    // What surfaced them: the problems they've posted about, strongest first.
+    ids.length
+      ? database
+          .select({ companyId: signals.companyId, kind: signals.kind, title: signals.title, url: signals.url, strength: signals.strength, observedAt: signals.observedAt })
+          .from(signals)
+          .where(and(inArray(signals.companyId, ids), gte(signals.strength, 2)))
+          .orderBy(desc(signals.strength), desc(signals.observedAt))
+      : [],
   ]);
+  const painsOf = new Map<string, typeof evidence>();
+  for (const signal of evidence) {
+    const list = painsOf.get(signal.companyId) ?? [];
+    if (list.length < 2) painsOf.set(signal.companyId, [...list, signal]);
+  }
   const byCompany = new Map<string, typeof staff>();
   for (const person of staff) {
     if (person.companyId) byCompany.set(person.companyId, [...(byCompany.get(person.companyId) ?? []), person]);
@@ -255,6 +279,10 @@ export async function loadProspects(filters: {
         title: person.title,
         stage: person.stage,
         reach: reachOf(person),
+        email: person.email && person.emailStatus !== "bounced" ? person.email : null,
+        emailStatus: person.emailStatus,
+        linkedinUrl: person.linkedinUrl,
+        twitterUrl: person.twitterUrl,
         ...rankPerson(rankInputFor(person, row, fitView(fit)), lifts),
       }))
       .sort((a, b) => ROLE_ORDER[a.stakeholder] - ROLE_ORDER[b.stakeholder] || b.score - a.score);
@@ -268,12 +296,17 @@ export async function loadProspects(filters: {
       fits: fitChips(fitsByCompany.get(row.id)),
       pipeline: companyPipeline({ people: row.peopleCount, active, replied, meeting, closed }),
       contacted: active + replied + meeting + closed,
+      pains: (painsOf.get(row.id) ?? []).map(({ kind, title, url, strength, observedAt }) => ({ kind, title, url, strength, observedAt })),
       stakeholders: stakeholders.slice(0, 3).map((person) => ({
         id: person.id,
         name: person.name,
         title: person.title,
         stage: person.stage,
         reach: person.reach,
+        email: person.email,
+        emailStatus: person.emailStatus,
+        linkedinUrl: person.linkedinUrl,
+        twitterUrl: person.twitterUrl,
         stakeholder: person.stakeholder,
         score: person.score,
       })),
@@ -398,6 +431,7 @@ export async function loadPeople(filters: {
       inTouch: readInTouch(person.metadata),
       included: person.metadata.inTouchOverride === true,
       company: company?.id ? { id: company.id, name: company.name, score: fit?.score ?? null, domain: company.domain } : null,
+      persona: fit?.persona ? { id: fit.persona.id, name: fit.persona.name } : null,
       campaign: campaign?.id
         ? { id: campaign.id, name: campaign.name, steps: campaign.steps.length, projectId: campaign.projectId, project: campaignProject }
         : null,

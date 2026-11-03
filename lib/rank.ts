@@ -59,6 +59,8 @@ export interface Rank {
   score: number;
   stakeholder: Stakeholder;
   reasons: string[];
+  // score = fit × role × reach × lift, capped at 100: shown as the breakdown.
+  factors: { fit: number; role: number; reach: number; lift: number };
 }
 
 // `opensWith` is the channel a campaign starts on: someone reachable there
@@ -113,7 +115,8 @@ export function rankPerson(input: RankInput, lifts: Lifts = {}, opensWith?: Chan
   }
   if (input.inTouch) reasons.push("you're already in touch");
 
-  return { score: Math.round(Math.min(100, fit * roleWeight * reach * (lift?.lift ?? 1))), stakeholder, reasons };
+  const factors = { fit, role: roleWeight, reach, lift: lift?.lift ?? 1 };
+  return { score: Math.round(Math.min(100, fit * roleWeight * reach * factors.lift)), stakeholder, reasons, factors };
 }
 
 // What ranking reads from a company's fit for the project in view.

@@ -63,7 +63,7 @@ async function run<T>(work: () => Promise<T>, paths: string[] = []): Promise<Act
 
 const uuid = z.string().uuid();
 const uuids = z.array(uuid).min(1).max(200);
-const COMPANY_PATHS = ["/prospects", "/prospects/[id]", "/projects", "/projects/[id]", "/categories/[id]"];
+const COMPANY_PATHS = ["/prospects", "/find", "/prospects/[id]", "/projects", "/projects/[id]", "/categories/[id]"];
 
 // ── Find ────────────────────────────────────────────────────────────────────
 
@@ -410,7 +410,7 @@ export async function saveCampaignAction(input: z.input<typeof campaignInput>) {
       .values({ name: parsed.name, angle: parsed.angle, steps: parsed.steps, active: parsed.active })
       .returning({ id: campaigns.id });
     return created!.id;
-  }, ["/campaigns", "/prospects"]);
+  }, ["/campaigns", "/prospects", "/find"]);
 }
 
 // A campaign that isn't launched holds the people enrolled in it without
@@ -510,14 +510,14 @@ export async function saveCategoryAction(input: z.input<typeof categoryInput>) {
     }
     const [created] = await database.insert(categories).values(values).returning({ id: categories.id });
     return created!.id;
-  }, ["/projects", "/projects/[id]", "/categories/[id]", "/prospects", "/campaigns/[id]"]);
+  }, ["/projects", "/projects/[id]", "/categories/[id]", "/prospects", "/find", "/campaigns/[id]"]);
 }
 
 // Its companies stay on file, just without a category.
 export async function deleteCategoryAction(categoryId: string) {
   return run(async () => {
     await getDatabase().delete(categories).where(eq(categories.id, uuid.parse(categoryId)));
-  }, ["/projects", "/projects/[id]", "/prospects", "/campaigns/[id]"]);
+  }, ["/projects", "/projects/[id]", "/prospects", "/find", "/campaigns/[id]"]);
 }
 
 // Persona ideas from the project's pitch. Nothing is saved: the owner picks

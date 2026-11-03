@@ -40,7 +40,7 @@ export function Today({ data }: { data: TodayData }) {
     <div>
       <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Today</h1>
+          <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">Today</h1>
           <p className="mt-2 text-[14px] text-ink-muted">
             <span className="tabular-nums">{data.stats.active}</span> in sequence ·{" "}
             <span className="tabular-nums">{data.stats.sentWeek}</span> sent this week ·{" "}
@@ -92,7 +92,7 @@ export function Today({ data }: { data: TodayData }) {
       >
         {drafts.length + failed.length === 0 ? (
           <Empty>
-            Nothing due right now. <Link className="font-medium text-accent-strong underline-offset-2 hover:underline" href="/find">Find prospects</Link>, research them, then enroll the best ones in a{" "}
+            Nothing due right now. <Link className="font-medium text-accent-strong underline-offset-2 hover:underline" href="/find?tab=sources">Find companies</Link>, research them, then enroll the best ones in a{" "}
             <Link className="font-medium text-accent-strong underline-offset-2 hover:underline" href="/campaigns">campaign</Link>.
           </Empty>
         ) : (

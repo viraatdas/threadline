@@ -1,6 +1,5 @@
 "use client";
 
-import { AtSign, Mail, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
@@ -14,9 +13,10 @@ import {
   researchAction,
   setCompanyStatusAction,
 } from "@/app/(app)/actions";
-import { ProjectChips } from "@/components/people";
-import { Button, Empty, Score, Select, Status, cn } from "@/components/ui";
-import { describeFunding, PIPELINE_LABELS, PROSPECT_SORTS, PROSPECT_VIEWS, type CompanyPipeline } from "@/lib/domain";
+import { ContactLink, PersonLinks, ProjectChips } from "@/components/contact";
+import { LinkedinMark } from "@/components/brand-icons";
+import { Button, Chip, Empty, Pills, Score, Select, Status, cn, tableHead, tableRow } from "@/components/ui";
+import { formatMoney, PIPELINE_LABELS, PROSPECT_SORTS, PROSPECT_VIEWS, SIGNAL_LABELS, type CompanyPipeline } from "@/lib/domain";
 import type { ProspectRow } from "@/lib/queries";
 import { STAKEHOLDER_LABELS } from "@/lib/rank";
 
@@ -46,29 +46,15 @@ export function ProspectFilters({ basePath, params }: { basePath: string; params
   };
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-      <nav aria-label="Prospect views" className="flex flex-wrap gap-1">
-        {PROSPECT_VIEWS.map((item) => (
-          <Link
-            key={item.key}
-            href={href({ view: item.key })}
-            aria-current={params.view === item.key ? "page" : undefined}
-            className={cn(
-              "rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium",
-              params.view === item.key ? "bg-ink text-white" : "text-ink-muted hover:bg-surface-subtle hover:text-ink",
-            )}
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
-      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
-        Sort:
+      <Pills label="Company views" items={PROSPECT_VIEWS.map((item) => ({ href: href({ view: item.key }), label: item.label, active: params.view === item.key }))} />
+      <p className="flex flex-wrap items-center gap-x-2.5 text-[12px] text-ink-muted">
+        <span className="text-ink-faint">Sort</span>
         {PROSPECT_SORTS.map((item) => (
           <Link
             key={item.key}
             href={href({ sort: item.key })}
             aria-current={params.sort === item.key ? "true" : undefined}
-            className={params.sort === item.key ? "font-medium text-ink" : "hover:text-ink"}
+            className={params.sort === item.key ? "font-semibold text-ink" : "hover:text-ink"}
           >
             {item.label}
           </Link>
@@ -223,11 +209,11 @@ export function ProspectTable({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[1100px] table-fixed border-collapse text-left text-[13px]">
-          <thead>
-            <tr className="border-b border-line text-[12px] text-ink-muted">
-              <th className="w-8 py-2 pr-2">
+      <div className="overflow-x-auto rounded-[10px] border border-line">
+        <table className="w-full min-w-[1240px] table-fixed border-collapse text-left text-[13px]">
+          <thead className="bg-surface-subtle/70">
+            <tr className={tableHead}>
+              <th className="w-10 py-2.5 pr-2 pl-3">
                 <input
                   type="checkbox"
                   aria-label="Select all"
@@ -236,92 +222,120 @@ export function ProspectTable({
                   className="accent-[var(--accent)]"
                 />
               </th>
-              <th className="w-[26%] py-2 pr-4 font-medium">Company</th>
-              <th className="w-14 py-2 pr-4 font-medium">Fit</th>
-              <th className="w-36 py-2 pr-4 font-medium">Size</th>
-              <th className="w-48 py-2 pr-4 font-medium">Funding</th>
-              <th className="py-2 pr-4 font-medium">Key stakeholders</th>
-              <th className="w-32 py-2 font-medium">Status</th>
+              <th className="w-[19%] py-2.5 pr-4">Company</th>
+              <th className="w-14 py-2.5 pr-3">Fit</th>
+              <th className="w-24 py-2.5 pr-3">Team</th>
+              <th className="w-36 py-2.5 pr-4">Funding</th>
+              <th className="py-2.5 pr-4">What they&apos;re dealing with</th>
+              <th className="w-[23%] py-2.5 pr-4">People</th>
+              <th className="w-28 py-2.5 pr-3">Status</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
-              const funding = describeFunding(row);
-              return (
-                <tr key={row.id} className={cn("border-b border-line align-top", selected.has(row.id) && "bg-accent-subtle/50")}>
-                  <td className="py-3 pr-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${row.name}`}
-                      checked={selected.has(row.id)}
-                      onChange={() => toggle(row.id)}
-                      className="accent-[var(--accent)]"
-                    />
-                  </td>
-                  <td className="py-3 pr-4">
-                    <Link href={`/prospects/${row.id}`} className="font-medium text-ink hover:underline">
-                      {row.name}
-                    </Link>
-                    <p className="truncate text-[12px] text-ink-muted">
-                      {[row.domain, row.ycBatch ? `YC ${row.ycBatch}` : null, row.location].filter(Boolean).join(" · ") || row.source}
-                    </p>
+            {rows.map((row) => (
+              <tr key={row.id} className={cn(tableRow, "last:border-b-0", selected.has(row.id) && "bg-accent-subtle/50 hover:bg-accent-subtle/50")}>
+                <td className="py-3 pr-2 pl-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.name}`}
+                    checked={selected.has(row.id)}
+                    onChange={() => toggle(row.id)}
+                    className="accent-[var(--accent)]"
+                  />
+                </td>
+                <td className="py-3 pr-4">
+                  <Link href={`/prospects/${row.id}`} className="font-semibold text-ink hover:underline">
+                    {row.name}
+                  </Link>
+                  <p className="mt-0.5 flex min-w-0 items-center gap-2 text-[12px] text-ink-muted">
+                    {row.domain ? (
+                      <a href={row.website ?? `https://${row.domain}`} target="_blank" rel="noreferrer" className="truncate hover:text-ink hover:underline">
+                        {row.domain}
+                      </a>
+                    ) : (
+                      <span className="truncate">{row.source}</span>
+                    )}
+                    {row.linkedinUrl ? <ContactLink href={row.linkedinUrl} label={`${row.name} on LinkedIn`} icon={LinkedinMark} /> : null}
+                  </p>
+                  <p className="mt-1 flex flex-wrap gap-1">
                     {showCategory && row.category ? (
-                      <Link href={`/categories/${row.category.id}`} className="text-[12px] text-ink-faint hover:text-ink">
-                        {row.category.name}
+                      <Link href={`/categories/${row.category.id}`} className="max-w-full">
+                        <Chip>{row.category.name}</Chip>
                       </Link>
                     ) : null}
-                    <ProjectChips projects={row.fits} projectId={projectId} />
-                    {row.fitSummary ? (
-                      <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ink-muted">{row.fitSummary}</p>
-                    ) : row.topSignal ? (
-                      <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-ink-muted">{row.topSignal}</p>
-                    ) : null}
-                  </td>
-                  <td className="py-3 pr-4">
-                    <Score value={row.score} />
-                  </td>
-                  <td className="py-3 pr-4 text-[12px] leading-5">
-                    {row.teamSize ? <p className="tabular-nums">{row.teamSize.toLocaleString()} people</p> : null}
-                    {row.engineers ? <p className="text-ink-muted tabular-nums">{row.engineers.toLocaleString()} in engineering</p> : null}
-                    {!row.teamSize && !row.engineers ? <span className="text-ink-faint">—</span> : null}
-                  </td>
-                  <td className="py-3 pr-4 text-[12px] leading-5">
-                    {funding ? (
-                      <p>{funding}</p>
-                    ) : (
-                      <span className="text-ink-faint">{row.enrichedAt ? "None on record" : "—"}</span>
-                    )}
-                    {row.industry ? <p className="truncate text-ink-faint">{row.industry}</p> : null}
-                  </td>
-                  <td className="py-3 pr-4">
-                    {row.stakeholders.length ? (
-                      <ul className="space-y-1">
-                        {row.stakeholders.map((person) => (
-                          <li key={person.id} className="flex min-w-0 items-center gap-1.5 text-[12px] leading-5">
-                            <Reach reach={person.reach} />
-                            <span className="truncate">
-                              <span className="font-medium text-ink">{person.name}</span>
-                              <span className="text-ink-muted"> · {person.title || STAKEHOLDER_LABELS[person.stakeholder]}</span>
+                    {row.ycBatch ? <Chip tone="warning">YC {row.ycBatch}</Chip> : null}
+                  </p>
+                  {row.location ? <p className="mt-1 truncate text-[11px] text-ink-faint">{row.location}</p> : null}
+                  <ProjectChips projects={row.fits} projectId={projectId} />
+                </td>
+                <td className="py-3 pr-3">
+                  <Score value={row.score} />
+                </td>
+                <td className="py-3 pr-3 text-[12px] leading-5">
+                  {row.teamSize ? <p className="font-medium text-ink tabular-nums">{row.teamSize.toLocaleString()}</p> : <span className="text-ink-faint">—</span>}
+                  {row.engineers ? <p className="text-ink-muted tabular-nums">{row.engineers.toLocaleString()} eng</p> : null}
+                </td>
+                <td className="py-3 pr-4 text-[12px] leading-5">
+                  <Funding row={row} />
+                  {row.industry ? <p className="truncate text-ink-faint">{row.industry}</p> : null}
+                </td>
+                <td className="py-3 pr-4 text-[12px] leading-5">
+                  {row.pains.length ? (
+                    <ul className="space-y-1.5">
+                      {row.pains.map((pain) => (
+                        <li key={`${pain.kind}:${pain.title}`} className="min-w-0">
+                          <p className="text-[11px] text-ink-faint">
+                            {SIGNAL_LABELS[pain.kind] ?? pain.kind} · {day(pain.observedAt)}
+                            {pain.strength >= 3 ? <span className="ml-1 font-medium text-accent-strong">· feeling it now</span> : null}
+                          </p>
+                          {pain.url ? (
+                            <a href={pain.url} target="_blank" rel="noreferrer" className="line-clamp-2 text-ink hover:underline">
+                              {pain.title}
+                            </a>
+                          ) : (
+                            <p className="line-clamp-2 text-ink">{pain.title}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : row.fitSummary || row.topSignal ? (
+                    <p className="line-clamp-3 text-ink-muted">{row.fitSummary ?? row.topSignal}</p>
+                  ) : (
+                    <span className="text-ink-faint">Not researched yet</span>
+                  )}
+                </td>
+                <td className="py-3 pr-4">
+                  {row.stakeholders.length ? (
+                    <ul className="space-y-1.5">
+                      {row.stakeholders.map((person) => (
+                        <li key={person.id} className="min-w-0 text-[12px] leading-5">
+                          <p className="flex min-w-0 items-center gap-1.5">
+                            <Link href={`/pipeline/${person.id}`} className="truncate font-medium text-ink hover:underline">
+                              {person.name}
+                            </Link>
+                            {SHORT_ROLE[person.stakeholder] ? <span className="shrink-0 text-[11px] text-ink-faint">{SHORT_ROLE[person.stakeholder]}</span> : null}
+                            <span className="ml-auto flex shrink-0 items-center gap-0.5">
+                              <PersonLinks person={person} />
                             </span>
-                            <span className="shrink-0 text-ink-faint">{SHORT_ROLE[person.stakeholder]}</span>
-                          </li>
-                        ))}
-                        {row.peopleCount > row.stakeholders.length ? (
-                          <li className="text-[12px] text-ink-faint">+{row.peopleCount - row.stakeholders.length} more</li>
-                        ) : null}
-                        {row.missing.includes("decider") ? <li className="text-[12px] text-warning">No decision maker yet</li> : null}
-                      </ul>
-                    ) : (
-                      <span className="text-[12px] text-ink-faint">No people yet</span>
-                    )}
-                  </td>
-                  <td className="py-3 text-[12px]">
-                    <Status tone={PIPELINE_TONE[row.pipeline]}>{PIPELINE_LABELS[row.pipeline]}</Status>
-                    {row.contacted ? <p className="mt-0.5 text-ink-faint tabular-nums">{row.contacted} contacted</p> : null}
-                  </td>
-                </tr>
-              );
-            })}
+                          </p>
+                          <p className="truncate text-ink-muted">{person.title || STAKEHOLDER_LABELS[person.stakeholder]}</p>
+                        </li>
+                      ))}
+                      {row.peopleCount > row.stakeholders.length ? (
+                        <li className="text-[12px] text-ink-faint">+{row.peopleCount - row.stakeholders.length} more</li>
+                      ) : null}
+                      {row.missing.includes("decider") ? <li className="text-[12px] text-warning">No decision maker yet</li> : null}
+                    </ul>
+                  ) : (
+                    <span className="text-[12px] text-ink-faint">No people yet</span>
+                  )}
+                </td>
+                <td className="py-3 pr-3 text-[12px]">
+                  <Status tone={PIPELINE_TONE[row.pipeline]}>{PIPELINE_LABELS[row.pipeline]}</Status>
+                  {row.contacted ? <p className="mt-0.5 text-ink-faint tabular-nums">{row.contacted} contacted</p> : null}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -329,15 +343,20 @@ export function ProspectTable({
   );
 }
 
-const SHORT_ROLE = { decider: "decides", champion: "champion", user: "hands-on", other: "", unknown: "" } as const;
+const day = (value: Date | string) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
-export function Reach({ reach }: { reach: "email" | "guessed" | "linkedin" | "x" | "none" }) {
-  const label = { email: "Email found", guessed: "Email guessed", linkedin: "LinkedIn only", x: "X only", none: "No way to reach yet" }[reach];
-  const Icon = reach === "email" || reach === "guessed" ? Mail : reach === "linkedin" ? UserRound : reach === "x" ? AtSign : null;
+function Funding({ row }: { row: ProspectRow }) {
+  if (!row.fundingStage && !row.totalFunding) {
+    return <span className="text-ink-faint">{row.enrichedAt ? "None on record" : "—"}</span>;
+  }
+  const when = row.fundingDate ? new Date(row.fundingDate).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : null;
   return (
-    <span title={label} className={cn("inline-flex size-3.5 shrink-0 items-center justify-center", reach === "email" ? "text-accent-strong" : "text-ink-faint")}>
-      {Icon ? <Icon className="size-3" aria-hidden="true" /> : <span className="size-1 rounded-full bg-ink-faint" aria-hidden="true" />}
-      <span className="sr-only">{label}</span>
-    </span>
+    <>
+      {row.fundingStage ? <p className="font-medium text-ink">{row.fundingStage}</p> : null}
+      <p className="text-ink-muted">{[when, row.totalFunding ? `${formatMoney(row.totalFunding)} raised` : null].filter(Boolean).join(" · ")}</p>
+    </>
   );
 }
+
+const SHORT_ROLE = { decider: "decides", champion: "champion", user: "hands-on", other: "", unknown: "" } as const;
+

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { updatePersonAction } from "@/app/(app)/actions";
-import { Button, Empty, Status, cn, relativeTime } from "@/components/ui";
-import { CHANNEL_LABELS } from "@/lib/domain";
+import { PageHeader } from "@/components/shell/page-header";
+import { Button, Empty, Pills, Select, Status, cn, relativeTime, tableHead, tableRow } from "@/components/ui";
+import { CHANNEL_LABELS, type Channel } from "@/lib/domain";
 import type { PipelineData, PipelineState } from "@/lib/queries";
 
 const VIEWS: { key: PipelineState | "all"; label: string }[] = [
@@ -30,64 +31,129 @@ const TONE: Record<PipelineState, "accent" | "blue" | "warning" | "neutral"> = {
 type Item = PipelineData["items"][number];
 
 export function Pipeline({ data, view, showProject }: { data: PipelineData; view: PipelineState | "all"; showProject: boolean }) {
-  const items = view === "all" ? data.items : data.items.filter((item) => item.state === view);
+  const [q, setQ] = useState("");
+  const [campaignId, setCampaignId] = useState("");
+  const [channel, setChannel] = useState("");
+  const campaigns = [...new Map(data.items.flatMap((item) => (item.campaign ? [[item.campaign.id, item.campaign.name] as const] : []))).entries()];
+  const channels = [...new Set(data.items.flatMap((item) => [item.last?.channel, item.next?.channel].filter((value): value is Channel => Boolean(value))))];
+  const needle = q.trim().toLowerCase();
+  const matches = (item: Item) =>
+    (!needle || [item.person.name, item.person.title, item.company?.name].some((value) => value?.toLowerCase().includes(needle))) &&
+    (!campaignId || item.campaign?.id === campaignId) &&
+    (!channel || item.last?.channel === channel || item.next?.channel === channel);
+  const filtered = data.items.filter(matches);
+  const items = view === "all" ? filtered : filtered.filter((item) => item.state === view);
+  const filtering = Boolean(needle || campaignId || channel);
   return (
     <div>
-      <div className="border-b border-line pb-6">
-        <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Pipeline</h1>
-        <p className="mt-2 max-w-3xl text-[14px] leading-6 text-ink-muted">
-          Everyone you&apos;ve enrolled or written to, in one place: where they stand, what went out last and what&apos;s next.
-          Open anyone to read the whole conversation and reply. Drafts wait for you on{" "}
-          <Link href="/" className="font-medium text-accent-strong hover:underline">
-            Today
-          </Link>
-          .
-        </p>
-        {data.byProject.length ? (
-          <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 text-[12px] text-ink-muted">
-            {data.byProject.map((project) => (
-              <div key={project.name}>
-                {showProject ? <dt className="font-medium text-ink">{project.name}</dt> : null}
-                <dd className="tabular-nums">
-                  {project.enrolled} enrolled · {project.contacted} contacted · {project.replied} replied · {project.meetings}{" "}
-                  {project.meetings === 1 ? "meeting" : "meetings"}
-                </dd>
+      <PageHeader
+        title="Pipeline"
+        description={
+          <>
+            Everyone you&apos;ve enrolled or written to: where they stand, what went out last and what&apos;s next. Open anyone to read
+            the whole conversation and reply. Drafts wait for you on{" "}
+            <Link href="/" className="font-medium text-accent-strong hover:underline">
+              Today
+            </Link>
+            .
+          </>
+        }
+      />
+
+      {data.byProject.length ? (
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-4 mt-6">
+          {(() => {
+            const total = data.byProject.reduce(
+              (sum, row) => ({ enrolled: sum.enrolled + row.enrolled, contacted: sum.contacted + row.contacted, replied: sum.replied + row.replied, meetings: sum.meetings + row.meetings }),
+              { enrolled: 0, contacted: 0, replied: 0, meetings: 0 },
+            );
+            return (
+              [
+                ["Enrolled", total.enrolled],
+                ["Contacted", total.contacted],
+                ["Replied", total.replied],
+                ["Meetings", total.meetings],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="bg-white px-4 py-3">
+                <dt className="text-[12px] text-ink-muted">{label}</dt>
+                <dd className="mt-0.5 text-[22px] font-semibold tracking-[-0.02em] tabular-nums">{value}</dd>
               </div>
+            ));
+          })()}
+        </dl>
+      ) : null}
+      {showProject && data.byProject.length > 1 ? (
+        <p className="mt-2 flex flex-wrap gap-x-6 text-[12px] text-ink-muted">
+          {data.byProject.map((project) => (
+            <span key={project.name}>
+              <span className="font-medium text-ink">{project.name}</span> {project.enrolled} enrolled · {project.contacted} contacted · {project.replied} replied
+            </span>
+          ))}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-6 pb-4">
+        <Pills
+          label="Pipeline views"
+          items={VIEWS.map((item) => ({
+            href: item.key === "all" ? "/pipeline" : `/pipeline?view=${item.key}`,
+            label: item.label,
+            count: item.key === "all" ? filtered.length : filtered.filter((row) => row.state === item.key).length,
+            active: view === item.key,
+          }))}
+        />
+        <div className="flex flex-wrap items-center gap-2" role="search">
+          <input
+            value={q}
+            onChange={(event) => setQ(event.target.value)}
+            placeholder="Name, title or company"
+            aria-label="Filter by name, title or company"
+            className="h-8 w-52 rounded-[7px] border border-line bg-white px-2.5 text-[12px] outline-none placeholder:text-ink-faint focus:border-accent"
+          />
+          <Select aria-label="Campaign" value={campaignId} onChange={(event) => setCampaignId(event.target.value)} className="h-8 w-auto text-[12px]">
+            <option value="">All campaigns</option>
+            {campaigns.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
             ))}
-          </dl>
-        ) : null}
+          </Select>
+          <Select aria-label="Channel" value={channel} onChange={(event) => setChannel(event.target.value)} className="h-8 w-auto text-[12px]">
+            <option value="">Any channel</option>
+            {channels.map((value) => (
+              <option key={value} value={value}>
+                {CHANNEL_LABELS[value]}
+              </option>
+            ))}
+          </Select>
+          {filtering ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setQ("");
+                setCampaignId("");
+                setChannel("");
+              }}
+            >
+              Clear
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      <nav aria-label="Pipeline views" className="flex flex-wrap gap-1 py-4">
-        {VIEWS.map((item) => {
-          const count = item.key === "all" ? data.items.length : data.counts[item.key];
-          return (
-            <Link
-              key={item.key}
-              href={item.key === "all" ? "/pipeline" : `/pipeline?view=${item.key}`}
-              aria-current={view === item.key ? "page" : undefined}
-              className={cn(
-                "rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium",
-                view === item.key ? "bg-ink text-white" : "text-ink-muted hover:bg-surface-subtle hover:text-ink",
-              )}
-            >
-              {item.label} <span className="tabular-nums opacity-70">{count}</span>
-            </Link>
-          );
-        })}
-      </nav>
-
       {items.length ? (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-line text-[12px] text-ink-muted">
-                <th className="py-2 pr-4 font-medium">Person</th>
-                <th className="py-2 pr-4 font-medium">Campaign</th>
-                <th className="w-52 py-2 pr-4 font-medium">Where they are</th>
-                <th className="w-44 py-2 pr-4 font-medium">Last sent</th>
-                <th className="w-44 py-2 pr-4 font-medium">Next</th>
-                <th className="w-40 py-2 font-medium" />
+        <div className="overflow-x-auto rounded-[10px] border border-line">
+          <table className="w-full min-w-[900px] border-collapse text-left text-[13px]">
+            <thead className="bg-surface-subtle/70">
+              <tr className={tableHead}>
+                <th className="py-2.5 pr-4 pl-4">Person</th>
+                <th className="py-2.5 pr-4">Campaign</th>
+                <th className="w-52 py-2.5 pr-4">Where they are</th>
+                <th className="w-40 py-2.5 pr-4">Last sent</th>
+                <th className="w-40 py-2.5 pr-4">Next</th>
+                <th className="w-40 py-2.5 pr-3" />
               </tr>
             </thead>
             <tbody>
@@ -99,7 +165,9 @@ export function Pipeline({ data, view, showProject }: { data: PipelineData; view
         </div>
       ) : (
         <Empty>
-          {view === "all" ? (
+          {filtering ? (
+            "No one matches these filters."
+          ) : view === "all" ? (
             <>
               No one yet. Enroll people from a{" "}
               <Link href="/campaigns" className="font-medium text-accent-strong hover:underline">
@@ -128,9 +196,9 @@ function Row({ item, showProject }: { item: Item; showProject: boolean }) {
       router.refresh();
     });
   return (
-    <tr className="border-b border-line align-top">
-      <td className="max-w-[260px] py-3 pr-4">
-        <Link href={`/pipeline/${person.id}`} className="font-medium text-ink hover:underline">
+    <tr className={cn(tableRow, "last:border-b-0")}>
+      <td className="max-w-[260px] py-3 pr-4 pl-4">
+        <Link href={`/pipeline/${person.id}`} className="font-semibold text-ink hover:underline">
           {person.name}
         </Link>
         <p className="truncate text-[12px] text-ink-muted">{person.title ?? "No title"}</p>
@@ -179,7 +247,7 @@ function Row({ item, showProject }: { item: Item; showProject: boolean }) {
           <span className="text-ink-faint">—</span>
         )}
       </td>
-      <td className="py-3 text-right">
+      <td className="py-3 pr-3 text-right">
         <div className="flex flex-wrap justify-end gap-1.5">
           {person.stage === "replied" ? (
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => mark("meeting", `${person.name}: meeting booked`)}>

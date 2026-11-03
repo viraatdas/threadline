@@ -35,7 +35,7 @@ export function CategoryView({
           <Link href={category.project ? `/projects/${category.project.id}` : "/projects"} className="text-[12px] text-ink-muted hover:text-ink">
             ← {category.project?.name ?? "Projects"}
           </Link>
-          <h1 className="mt-1 flex items-center gap-3 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">
+          <h1 className="mt-1 flex items-center gap-3 text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">
             {category.name}
             {!category.active ? <Status>paused</Status> : null}
           </h1>
@@ -47,7 +47,7 @@ export function CategoryView({
               Edit
             </button>{" "}
             ·{" "}
-            <Link href={`/find?category=${category.id}`} className="font-medium text-accent-strong hover:underline">
+            <Link href={`/find?tab=sources&category=${category.id}`} className="font-medium text-accent-strong hover:underline">
               Find more
             </Link>
           </p>
@@ -75,12 +75,12 @@ export function CategoryView({
             <>
               No companies under this persona yet.{" "}
               {category.audience ? "The hourly job sources from its audience within the hour, or " : ""}
-              <Link href={`/find?category=${category.id}`} className="font-medium text-accent-strong hover:underline">
+              <Link href={`/find?tab=sources&category=${category.id}`} className="font-medium text-accent-strong hover:underline">
                 find some
               </Link>{" "}
               or move them here from{" "}
-              <Link href="/prospects?category=none" className="font-medium text-accent-strong hover:underline">
-                Prospects
+              <Link href="/find?category=none" className="font-medium text-accent-strong hover:underline">
+                companies without a persona
               </Link>
               .
             </>

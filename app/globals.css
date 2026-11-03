@@ -32,7 +32,7 @@
   --color-secondary: var(--secondary);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
-  --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: var(--font-inter), Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
 * {

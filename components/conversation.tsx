@@ -52,7 +52,7 @@ export function ConversationView({ data }: { data: ConversationData }) {
           <Link href="/pipeline" className="text-[12px] text-ink-muted hover:text-ink">
             ← Pipeline
           </Link>
-          <h1 className="mt-1 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">{person.name}</h1>
+          <h1 className="mt-1 text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">{person.name}</h1>
           <p className="mt-1 text-[13px] text-ink-muted">
             {person.title ?? "No title"}
             {company ? (

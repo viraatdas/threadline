@@ -108,7 +108,7 @@ export function CategoryList({
           {unassigned.companies ? (
             <li className="flex flex-col gap-4 py-5 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <Link href="/prospects?category=none" className="text-[14px] font-medium hover:underline">
+                <Link href="/find?category=none" className="text-[14px] font-medium hover:underline">
                   No persona
                 </Link>
                 <p className="text-[12px] text-ink-faint">Companies from Find, X and imports that aren&apos;t filed yet. Select them there and Move.</p>

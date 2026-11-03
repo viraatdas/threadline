@@ -34,7 +34,7 @@ export function CampaignView({
           <Link href="/campaigns" className="text-[12px] text-ink-muted hover:text-ink">
             ← Campaigns
           </Link>
-          <h1 className="mt-1 flex items-center gap-3 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">
+          <h1 className="mt-1 flex items-center gap-3 text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">
             {campaign.name}
             <Status tone={campaign.active ? "accent" : "neutral"}>{campaign.active ? "launched" : "not launched"}</Status>
           </h1>

@@ -1,4 +1,5 @@
 import { clsx } from "clsx";
+import Link from "next/link";
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { twMerge } from "tailwind-merge";
 
@@ -114,8 +115,79 @@ export function Section({
   );
 }
 
+// Page sections as tabs under a header: an underline marks the current one.
+export function TabNav({ label, items }: { label: string; items: { href: string; label: string; count?: number | undefined; active: boolean }[] }) {
+  return (
+    <nav aria-label={label} className="-mb-px flex gap-5 overflow-x-auto">
+      {items.map((item) => (
+        <Link
+          key={item.href}
+          href={item.href}
+          aria-current={item.active ? "page" : undefined}
+          className={cn(
+            "flex shrink-0 items-center gap-1.5 border-b-2 pb-2.5 text-[13px] font-medium transition-colors",
+            item.active ? "border-ink text-ink" : "border-transparent text-ink-muted hover:text-ink",
+            focus,
+          )}
+        >
+          {item.label}
+          {item.count !== undefined ? (
+            <span className={cn("rounded-full px-1.5 text-[11px] tabular-nums", item.active ? "bg-ink text-white" : "bg-surface-subtle text-ink-muted")}>{item.count}</span>
+          ) : null}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+// Views of one list, as a segmented row of links.
+export function Pills({ label, items }: { label: string; items: { href: string; label: string; count?: number | undefined; active: boolean }[] }) {
+  return (
+    <nav aria-label={label} className="flex flex-wrap gap-1">
+      {items.map((item) => (
+        <Link
+          key={item.href}
+          href={item.href}
+          aria-current={item.active ? "page" : undefined}
+          className={cn(
+            "inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors",
+            item.active ? "bg-ink text-white" : "text-ink-muted hover:bg-surface-subtle hover:text-ink",
+            focus,
+          )}
+        >
+          {item.label}
+          {item.count !== undefined ? <span className="tabular-nums opacity-70">{item.count}</span> : null}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+export function Chip({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "accent" | "warning" | "blue"; title?: string }) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "inline-flex h-5 max-w-full items-center rounded-[5px] px-1.5 text-[11px] font-medium",
+        {
+          neutral: "bg-surface-subtle text-ink-muted shadow-[inset_0_0_0_1px_var(--line)]",
+          accent: "bg-accent-subtle text-accent-strong",
+          warning: "bg-[oklch(0.96_0.04_80)] text-[oklch(0.5_0.12_65)]",
+          blue: "bg-[oklch(0.96_0.025_238)] text-[oklch(0.45_0.12_238)]",
+        }[tone],
+      )}
+    >
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+// Shared table styling: quiet uppercase headers, hover on rows.
+export const tableHead = "border-b border-line text-[11px] font-semibold tracking-[0.04em] text-ink-faint uppercase";
+export const tableRow = "border-b border-line align-top transition-colors hover:bg-surface-subtle/60";
+
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-[8px] border border-dashed border-line px-4 py-6 text-[13px] leading-6 text-ink-muted">{children}</p>;
+  return <p className="rounded-[12px] border border-dashed border-line-strong bg-surface-subtle/50 px-5 py-8 text-center text-[13px] leading-6 text-ink-muted">{children}</p>;
 }
 
 export function relativeTime(value: Date | string | null | undefined): string {

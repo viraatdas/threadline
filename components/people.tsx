@@ -1,13 +1,15 @@
 "use client";
 
-import { AtSign, Mail, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { enrollAction, findEmailsAction } from "@/app/(app)/actions";
-import { Button, Empty, Score, Select, Status, cn, relativeTime } from "@/components/ui";
+import { PersonLinks, ProjectChips } from "@/components/contact";
+import { ScoreBreakdown } from "@/components/score-breakdown";
+import { PageHeader } from "@/components/shell/page-header";
+import { Button, Chip, Empty, Pills, Select, Status, cn, relativeTime, tableHead, tableRow } from "@/components/ui";
 import { describeInTouch } from "@/lib/domain";
 import type { PeopleData, PersonRow } from "@/lib/queries";
 import { STAKEHOLDER_LABELS } from "@/lib/rank";
@@ -32,63 +34,89 @@ export function People({
   lastFill,
   projectId,
   multiProject,
+  personas,
+  persona,
 }: {
   data: PeopleData;
   q: string;
+  personas: { id: string; name: string }[];
+  persona: string;
   campaigns: { id: string; name: string }[];
   apollo: boolean;
   lastFill: { at: string; sourced: number; researched: number; enriched?: number; peopleFound: number; emails: number } | null;
   projectId: string | null;
   multiProject: boolean;
 }) {
+  const href = (patch: { view?: string; persona?: string }) => {
+    const search = new URLSearchParams();
+    const nextView = patch.view ?? data.view;
+    const nextPersona = patch.persona ?? persona;
+    if (nextView !== "best") search.set("view", nextView);
+    if (nextPersona) search.set("persona", nextPersona);
+    if (q) search.set("q", q);
+    return search.toString() ? `/people?${search}` : "/people";
+  };
   return (
     <div>
-      <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div className="max-w-3xl">
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">People</h1>
-          <p className="mt-2 text-[14px] leading-6 text-ink-muted">
-            Everyone you could reach, best first. The score is the company’s fit, times how close their role is to the
-            CI decision, times whether you can reach them, adjusted by who has replied so far. Each row says why.
-          </p>
-          {lastFill ? (
-            <p className="mt-1 text-[12px] text-ink-faint">
-              Hourly fill {relativeTime(lastFill.at)}: +{lastFill.sourced} companies, {lastFill.researched} researched,{" "}
-              {lastFill.enriched ? `${lastFill.enriched} sized up, ` : ""}
-              {lastFill.peopleFound} people found, {lastFill.emails} emails from Apollo.
-            </p>
-          ) : null}
-        </div>
-        <Link href="/find" className="text-[13px] font-medium text-accent-strong hover:underline">
-          Find more →
-        </Link>
-      </div>
+      <PageHeader
+        title="People"
+        description={
+          <>
+            Everyone you could reach, best first. A score is the company&apos;s fit × how close their role is to the decision
+            × how you can reach them, adjusted by who has replied so far. Click any score to see how it&apos;s worked out.
+            {lastFill ? (
+              <span className="mt-1 block text-[12px] text-ink-faint">
+                Hourly fill {relativeTime(lastFill.at)}: +{lastFill.sourced} companies, {lastFill.researched} researched,{" "}
+                {lastFill.enriched ? `${lastFill.enriched} sized up, ` : ""}
+                {lastFill.peopleFound} people found, {lastFill.emails} emails from Apollo.
+              </span>
+            ) : null}
+          </>
+        }
+        action={
+          <Link href="/find?tab=sources" className="text-[13px] font-medium text-accent-strong hover:underline">
+            Find more companies →
+          </Link>
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <nav aria-label="People views" className="flex flex-wrap gap-1">
-          {VIEWS.filter((item) => item.key !== "shared" || multiProject).map((item) => (
-            <Link
-              key={item.key}
-              href={`/people?view=${item.key}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
-              aria-current={data.view === item.key ? "page" : undefined}
-              className={cn(
-                "rounded-[6px] px-2.5 py-1.5 text-[12px] font-medium",
-                data.view === item.key ? "bg-ink text-white" : "text-ink-muted hover:bg-surface-subtle hover:text-ink",
-              )}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-        <form action="/people" className="flex items-center gap-2">
-          <input type="hidden" name="view" value={data.view} />
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-5">
+        {personas.length ? (
+          <nav aria-label="Personas" className="flex flex-wrap gap-1.5">
+            {[{ id: "", name: "All personas" }, ...personas].map((option) => (
+              <Link
+                key={option.id || "all"}
+                href={href({ persona: option.id })}
+                aria-current={persona === option.id ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-7 items-center rounded-full border px-3 text-[12px] font-medium transition-colors",
+                  persona === option.id ? "border-ink bg-ink text-white" : "border-line bg-white text-ink-muted hover:border-line-strong hover:text-ink",
+                )}
+              >
+                {option.name}
+              </Link>
+            ))}
+          </nav>
+        ) : (
+          <span />
+        )}
+        <form action="/people" className="flex items-center gap-2" role="search">
+          {data.view !== "best" ? <input type="hidden" name="view" value={data.view} /> : null}
+          {persona ? <input type="hidden" name="persona" value={persona} /> : null}
           <input
             name="q"
             defaultValue={q}
             placeholder="Name, title or company"
             aria-label="Search people"
-            className="h-8 w-56 rounded-[7px] border border-line bg-white px-2.5 text-[12px] outline-none focus:border-line-strong"
+            className="h-8 w-60 rounded-[7px] border border-line bg-white px-2.5 text-[12px] outline-none placeholder:text-ink-faint focus:border-accent"
           />
         </form>
+      </div>
+      <div className="py-4">
+        <Pills
+          label="People views"
+          items={VIEWS.filter((item) => item.key !== "shared" || multiProject).map((item) => ({ href: href({ view: item.key }), label: item.label, active: data.view === item.key }))}
+        />
       </div>
 
       <PeopleTable
@@ -100,7 +128,7 @@ export function People({
           data.view === "best" ? (
             <>
               No one to contact yet. Research companies on{" "}
-              <Link href="/prospects" className="font-medium text-accent-strong hover:underline">Prospects</Link> and find
+              <Link href="/find" className="font-medium text-accent-strong hover:underline">Find</Link> and find
               their people, or give a project an audience and the hourly job will do it.
             </>
           ) : (
@@ -212,11 +240,11 @@ export function PeopleTable({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[860px] border-collapse text-left text-[13px]">
-          <thead>
-            <tr className="border-b border-line text-[12px] text-ink-muted">
-              <th className="w-8 py-2 pr-2">
+      <div className="overflow-x-auto rounded-[10px] border border-line">
+        <table className="w-full min-w-[980px] border-collapse text-left text-[13px]">
+          <thead className="bg-surface-subtle/70">
+            <tr className={tableHead}>
+              <th className="w-10 py-2.5 pr-2 pl-3">
                 <input
                   type="checkbox"
                   aria-label="Select all"
@@ -225,17 +253,17 @@ export function PeopleTable({
                   className="accent-[var(--accent)]"
                 />
               </th>
-              <th className="py-2 pr-4 font-medium">Person</th>
-              <th className="py-2 pr-4 font-medium">Why</th>
-              <th className="w-40 py-2 pr-4 font-medium">Reach</th>
-              <th className="w-48 py-2 pr-4 font-medium">Status</th>
-              <th className="w-14 py-2 font-medium">Score</th>
+              <th className="w-[26%] py-2.5 pr-4">Person</th>
+              <th className="py-2.5 pr-4">Why them</th>
+              <th className="w-48 py-2.5 pr-4">Reach</th>
+              <th className="w-48 py-2.5 pr-4">Status</th>
+              <th className="w-16 py-2.5 pr-3 text-right">Score</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.id} className={cn("border-b border-line align-top", selected.has(row.id) && "bg-accent-subtle/50")}>
-                <td className="py-3 pr-2">
+              <tr key={row.id} className={cn(tableRow, "last:border-b-0", selected.has(row.id) && "bg-accent-subtle/50 hover:bg-accent-subtle/50")}>
+                <td className="py-3 pr-2 pl-3">
                   <input
                     type="checkbox"
                     aria-label={`Select ${row.name}`}
@@ -244,10 +272,12 @@ export function PeopleTable({
                     className="accent-[var(--accent)]"
                   />
                 </td>
-                <td className="max-w-[260px] py-3 pr-4">
-                  <p className="font-medium text-ink">{row.name}</p>
+                <td className="py-3 pr-4">
+                  <Link href={`/pipeline/${row.id}`} className="font-semibold text-ink hover:underline">
+                    {row.name}
+                  </Link>
                   <p className="truncate text-[12px] text-ink-muted">{row.title ?? "No title"}</p>
-                  <p className="mt-0.5 text-[12px] text-ink-faint">
+                  <p className="mt-0.5 truncate text-[12px] text-ink-faint">
                     {STAKEHOLDER_LABELS[row.rank.stakeholder]}
                     {row.company ? (
                       <>
@@ -258,41 +288,33 @@ export function PeopleTable({
                       </>
                     ) : null}
                   </p>
-                  <ProjectChips projects={row.projects} projectId={projectId} />
+                  <p className="mt-1 flex flex-wrap gap-1">
+                    {row.persona ? <Chip>{row.persona.name}</Chip> : null}
+                    <ProjectChips projects={row.projects} projectId={projectId} inline />
+                  </p>
                 </td>
                 <td className="max-w-[380px] py-3 pr-4 text-[12px] leading-5 text-ink-muted">
                   <p className="line-clamp-3">{row.rank.reasons.slice(1).join(" · ")}</p>
                   <p className="mt-0.5 line-clamp-1 text-ink-faint">{row.rank.reasons[0]}</p>
                 </td>
                 <td className="py-3 pr-4 text-[12px] text-ink-muted">
+                  <p className="flex items-center gap-0.5">
+                    <PersonLinks person={row} />
+                  </p>
                   {row.email ? (
-                    <p className="flex items-center gap-1 truncate" title={row.email}>
-                      <Mail className="size-3 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{row.email}</span>
+                    <p className="mt-0.5 truncate text-ink-faint" title={row.email}>
+                      {row.email}
+                      {row.emailStatus && row.emailStatus !== "found" ? (
+                        <span className={row.emailStatus === "bounced" ? "text-danger" : "text-warning"}> · {row.emailStatus}</span>
+                      ) : null}
                     </p>
                   ) : null}
-                  {row.emailStatus && row.emailStatus !== "found" ? (
-                    <p className={row.emailStatus === "bounced" ? "text-danger" : "text-warning"}>{row.emailStatus}</p>
-                  ) : null}
-                  {row.linkedinUrl ? (
-                    <a href={row.linkedinUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-ink">
-                      <UserRound className="size-3" aria-hidden="true" />
-                      LinkedIn
-                    </a>
-                  ) : null}
-                  {row.twitterUrl ? (
-                    <a href={row.twitterUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 hover:text-ink">
-                      <AtSign className="size-3" aria-hidden="true" />
-                      X
-                    </a>
-                  ) : null}
-                  {!row.email && !row.linkedinUrl && !row.twitterUrl ? <span className="text-ink-faint">—</span> : null}
                 </td>
                 <td className="py-3 pr-4 text-[12px] text-ink-muted">
                   <PersonStatus row={row} projectId={projectId} />
                 </td>
-                <td className="py-3">
-                  <Score value={row.rank.score} />
+                <td className="py-2 pr-3 text-right">
+                  <ScoreBreakdown rank={row.rank} />
                 </td>
               </tr>
             ))}
@@ -300,20 +322,6 @@ export function PeopleTable({
         </table>
       </div>
     </>
-  );
-}
-
-// Other projects this person's company is filed in (every one, with all
-// projects in view), so the same person is never pitched twice unknowingly.
-export function ProjectChips({ projects, projectId }: { projects: { projectId: string; project: string }[]; projectId: string | null }) {
-  const shown = projectId ? projects.filter((row) => row.projectId !== projectId) : projects.length > 1 ? projects : [];
-  if (!shown.length) return null;
-  return (
-    <p className="mt-1 flex flex-wrap gap-1">
-      {shown.map((row) => (
-        <Status key={row.projectId}>{projectId ? `Also in ${row.project}` : row.project}</Status>
-      ))}
-    </p>
   );
 }
 

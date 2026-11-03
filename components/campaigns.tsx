@@ -20,7 +20,7 @@ export function Campaigns({ rows }: { rows: CampaignRow[] }) {
     <div>
       <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Campaigns</h1>
+          <h1 className="text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">Campaigns</h1>
           <p className="mt-2 max-w-2xl text-[14px] text-ink-muted">
             A campaign is an angle plus a few steps across email and LinkedIn. AI writes each step from the prospect’s
             signals; you approve every one on Today. Replies stop the sequence.

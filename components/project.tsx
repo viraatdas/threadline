@@ -8,29 +8,27 @@ import { toast } from "sonner";
 
 import { saveProjectAction } from "@/app/(app)/actions";
 import { CategoryList, StatGrid } from "@/components/categories";
+import { PageHeader } from "@/components/shell/page-header";
 import { Button, Empty, Field, Input, Section, Status, Textarea } from "@/components/ui";
 import { CHANNEL_LABELS, type Product } from "@/lib/domain";
 import type { ProjectData, ProjectRow } from "@/lib/queries";
 
-export function Projects({ rows }: { rows: ProjectRow[] }) {
-  const [creating, setCreating] = useState(false);
+export function Projects({ rows, startCreating = false }: { rows: ProjectRow[]; startCreating?: boolean }) {
+  const [creating, setCreating] = useState(startCreating);
   return (
     <div>
-      <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div className="max-w-3xl">
-          <h1 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">Projects</h1>
-          <p className="mt-2 text-[14px] leading-6 text-ink-muted">
-            A project is one product you&apos;re selling. Its pitch drives research and drafts, and inside it are the
-            categories of companies you sell to, their prospects, and the campaigns that reach them.
-          </p>
-        </div>
-        {!creating ? (
-          <Button onClick={() => setCreating(true)}>
-            <Plus className="size-3.5" aria-hidden="true" />
-            New project
-          </Button>
-        ) : null}
-      </div>
+      <PageHeader
+        title="Projects"
+        description="A project is one product you're selling. Its pitch drives research and drafts, and inside it are the personas you sell to, their companies and people, and the campaigns that reach them."
+        action={
+          !creating ? (
+            <Button onClick={() => setCreating(true)}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              New project
+            </Button>
+          ) : null
+        }
+      />
 
       {creating ? (
         <div className="border-b border-line py-6">
@@ -74,17 +72,20 @@ export function ProjectView({ data, campaigns }: { data: ProjectData; campaigns:
     <div>
       <div className="flex flex-col gap-4 border-b border-line pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0 max-w-3xl">
-          <Link href="/projects" className="text-[12px] text-ink-muted hover:text-ink">
-            ← Projects
+          <Link href="/projects" className="text-[12px] font-medium text-ink-muted hover:text-ink">
+            ← All projects
           </Link>
-          <h1 className="mt-1 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">{project.name}</h1>
+          <h1 className="mt-1 text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">{project.name}</h1>
           <p className="mt-2 flex flex-wrap gap-x-3 text-[13px] text-ink-muted">
             <a href={project.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
               {project.url.replace(/^https?:\/\//, "").replace(/\/$/, "")}
               <ExternalLink className="size-3" aria-hidden="true" />
             </a>
-            <Link href="/prospects" className="font-medium text-accent-strong hover:underline">
-              All prospects →
+            <Link href="/find" className="font-medium text-accent-strong hover:underline">
+              Companies in Find →
+            </Link>
+            <Link href="/people" className="font-medium text-accent-strong hover:underline">
+              People →
             </Link>
           </p>
         </div>

@@ -93,12 +93,12 @@ export function CompanyView({
                 ← {category.name}
               </Link>
             ) : (
-              <Link href="/prospects" className="hover:text-ink">
-                ← Prospects
+              <Link href="/find" className="hover:text-ink">
+                ← Find
               </Link>
             )}
           </p>
-          <h1 className="mt-1 text-[28px] leading-[1.15] font-semibold tracking-[-0.035em]">{company.name}</h1>
+          <h1 className="mt-1 text-[26px] leading-[1.15] font-semibold tracking-[-0.03em]">{company.name}</h1>
           <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-muted">
             {links.map((link) => (
               <a key={link.href} href={link.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">

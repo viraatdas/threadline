@@ -31,7 +31,7 @@ No gradients or purple AI accents. Inactive elements remain neutral.
 
 ## Typography
 
-Use a single system sans stack: Inter when available, then `ui-sans-serif`, `-apple-system`, `BlinkMacSystemFont`, and `Segoe UI`. Use a fixed compact scale from 12px metadata through 28px page titles. Body copy defaults to 14px/1.55. Numeric summaries use tabular numerals.
+Use Inter, loaded with `next/font` (`--font-inter`), then `ui-sans-serif`, `-apple-system`, `BlinkMacSystemFont`, and `Segoe UI`. Use a fixed compact scale from 11px table labels (uppercase, tracked) and 12px metadata through 26px page titles. Body copy defaults to 14px/1.55. Numeric summaries use tabular numerals.
 
 ## Shape and Elevation
 
@@ -41,16 +41,20 @@ Use a single system sans stack: Inter when available, then `ui-sans-serif`, `-ap
 
 ## Layout
 
-- Desktop navigation rail: 220px.
-- Content max width: 1440px, with 28–40px page gutters.
-- Primary pages use a title/action row, then divided sections or tables.
-- On narrow screens the rail becomes a compact top navigation; content retains 16px gutters.
+- Desktop sidebar: a directory, 248px. Each project is a folder; the one in view is open with its pages inside (Overview, Today, Find, People, Pipeline, Campaigns), with Settings pinned at the bottom. It collapses to a 60px icon rail; the choice is kept in the `threadline-sidebar` cookie so the first paint is right.
+- Top bar: sticky, translucent, with the breadcrumb (project › page), a company search that goes to Find, and the account.
+- Content max width: 1480px, with 28–40px page gutters.
+- Primary pages use `PageHeader` (title, description, action, divider), with tabs (`TabNav`) under it when a page has sections, then filters, then tables or sections.
+- On narrow screens the sidebar becomes a project switcher on top and a bottom tab bar; content retains 16px gutters.
 
 ## Components
 
 - Navigation: icon plus precise text label; selected state uses a slim accent marker and tinted surface.
 - Buttons: solid accent for the single primary action, neutral outline or text for secondary actions.
-- Tables and timelines: subtle row dividers, 44–52px rows, sticky labels only when they improve scanning.
+- Tables and timelines: inside a 12px rounded bordered container, uppercase 11px faint headers on a subtle surface, subtle row dividers and hover tint, 44–52px rows. Wide tables scroll inside their container, never the page.
+- Filters: `Pills` (segmented links, the active one solid ink) for views; `Chip` for persona, YC, "Also in <project>" and other labels; selects for long option lists.
+- Contact links: email, LinkedIn and X as small icon links on each person; a guessed email uses the warning tone.
+- Disclosures: a popover for explanations that belong to one value (a score's breakdown), `<details>` for setup instructions.
 - Empty states: concise guidance embedded in the relevant section, never a detached promotional card.
 - Status: pair a restrained dot or icon with plain language. Do not communicate state through color alone.
 - Focus: 2px accent outline with 2px offset on every interactive element.
