@@ -1,0 +1,98 @@
+{
+  "version": 2,
+  "sketchSeq": 1,
+  "interpretedBy": "vibeprint",
+  "updatedAt": "2026-11-03T23:44:59.458Z",
+  "nodes": [
+    {
+      "id": "n_web_app",
+      "label": "Web app",
+      "kind": "client",
+      "tags": [
+        "Next.js",
+        "React"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:map8BBvNb-le0k",
+        "shape:mapWe4IWL8wZPI"
+      ],
+      "bounds": {
+        "x": 83.9,
+        "y": -0.7,
+        "w": 152.5,
+        "h": 88.9
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_browser",
+      "label": "Browser",
+      "kind": "service",
+      "tags": [
+        "Fly.io",
+        "browser/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapIJAqaLpPk-o",
+        "shape:map1NSdwRP_8lE"
+      ],
+      "bounds": {
+        "x": 163.4,
+        "y": 219.2,
+        "w": 152.7,
+        "h": 87.9
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Code: browser/",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_postgres",
+      "label": "Postgres",
+      "kind": "database",
+      "tags": [
+        "database"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapIIyIa3SQJsg",
+        "shape:mapuGC2G1se5VU"
+      ],
+      "bounds": {
+        "x": -0.9,
+        "y": 436.4,
+        "w": 160.8,
+        "h": 87.1
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_web_app__postgres",
+      "from": "n_web_app",
+      "to": "n_postgres",
+      "shapeIds": [
+        "shape:maphRcEH3iBwa0"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_web_app__browser",
+      "from": "n_web_app",
+      "to": "n_browser",
+      "label": "HTTP",
+      "shapeIds": [
+        "shape:mapAr07tcPX7xw"
+      ],
+      "origin": "ink"
+    }
+  ]
+}
