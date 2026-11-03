@@ -37,6 +37,11 @@ const harness = vi.hoisted(() => ({
   webPeople: {} as Record<string, { name: string; title: string | null; linkedinUrl: string | null }[]>,
   webPeopleSearches: [] as string[],
   apolloTitles: [] as (string[] | undefined)[],
+  // What Exa returns: companies for a persona, people by company name; and what was asked.
+  exaCompanies: [] as Record<string, unknown>[],
+  exaCompanySearches: [] as { query: string; excludeDomains: string[] }[],
+  exaPeople: {} as Record<string, { name: string; title: string; linkedinUrl: string }[]>,
+  exaPeopleSearches: [] as string[],
   acceptsMail: false,
   // What a reply is read as, and the Gmail threads a conversation shows.
   replyIntent: "interested" as string,
@@ -141,6 +146,17 @@ vi.mock("@/lib/sources/apollo", () => ({
     harness.apolloLookups += 1;
     if (!input.apolloId) return {};
     return { email: `${input.name.split(" ")[0]!.toLowerCase()}@${input.domain}`, name: `${input.name} Fullname` };
+  },
+}));
+
+vi.mock("@/lib/sources/exa", () => ({
+  exaFindCompanies: async (input: { query: string; excludeDomains?: string[] }) => {
+    harness.exaCompanySearches.push({ query: input.query, excludeDomains: input.excludeDomains ?? [] });
+    return { source: "exa", warnings: [], companies: harness.exaCompanies };
+  },
+  exaFindPeople: async (input: { company: { name: string } }) => {
+    harness.exaPeopleSearches.push(input.company.name);
+    return harness.exaPeople[input.company.name] ?? [];
   },
 }));
 
@@ -790,6 +806,37 @@ describe("hourly fill", () => {
     }
   });
 
+  it("sources each persona from Exa too, leaving out every domain on file, once a day", async () => {
+    await db.update(schema.fits).set({ researchedAt: new Date() }).where(sql`researched_at is null`);
+    await db.update(schema.categories).set({ active: false });
+    const [category] = await db
+      .insert(schema.categories)
+      .values({ name: "Mac CI teams", audience: "ios", description: "Teams shipping iOS apps." })
+      .returning();
+    harness.ycFound = { source: "yc", warnings: [], companies: [] };
+    harness.exaCompanies = [
+      { name: "Exa Found", domain: "exafound.dev", website: "https://exafound.dev", description: "An iOS app", teamSize: 30, signals: [], people: [] },
+    ];
+    process.env.EXA_API_KEY = "test-key";
+    try {
+      const first = await engine.fillPipeline(Date.now() + 60_000);
+      expect(first).toMatchObject({ sourced: 1, researched: 1, problems: [] });
+      expect(harness.exaCompanySearches).toHaveLength(1);
+      expect(harness.exaCompanySearches[0]!.query).toMatch(/^Teams shipping iOS apps\. /);
+      expect(harness.exaCompanySearches[0]!.excludeDomains).toContain("sourced.dev");
+      const [found] = await db.select().from(schema.companies).where(eq(schema.companies.domain, "exafound.dev"));
+      expect(await fitsOf(found!.id)).toEqual([expect.objectContaining({ categoryId: category!.id, score: 88 })]);
+      // Nobody was enrolled.
+      expect(await db.select().from(schema.people).where(eq(schema.people.companyId, found!.id))).toEqual([]);
+
+      await engine.fillPipeline(Date.now() + 60_000);
+      expect(harness.exaCompanySearches).toHaveLength(1);
+    } finally {
+      delete process.env.EXA_API_KEY;
+      harness.exaCompanies = [];
+    }
+  });
+
   it("finds the Apollo id for someone on file by first name only, then their email and full name", async () => {
     const companyId = (await person("Cara Fullname")).companyId!;
     const [zed] = await db.insert(schema.people).values({ companyId, name: "Zed", title: "CTO", source: "find-people" }).returning();
@@ -1152,9 +1199,42 @@ describe("finding people", () => {
 
   afterEach(() => {
     harness.webPeople = {};
+    harness.exaPeople = {};
     harness.apolloPeople = [];
     harness.acceptsMail = false;
     delete process.env.APOLLO_API_KEY;
+    delete process.env.EXA_API_KEY;
+  });
+
+  it("asks Exa first once it's set up, even at companies the web search tried this month", async () => {
+    const { company, campaign } = await setup({ channel: "linkedin_invite" });
+    const tried = await company("Tried", 90);
+    await db
+      .update(schema.companies)
+      .set({ metadata: { peopleSearchedAt: "2026-01-01T00:00:00.000Z", webPeopleSearchedAt: new Date().toISOString() } })
+      .where(eq(schema.companies.id, tried.id));
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 1, searchable: 0 });
+
+    process.env.EXA_API_KEY = "test-key";
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 1, searchable: 1 });
+    harness.exaPeople[tried.name] = [{ name: "Tia Lead", title: "Head of Mobile", linkedinUrl: `https://www.linkedin.com/in/tia-${n}` }];
+    const webBefore = harness.webPeopleSearches.length;
+    expect(await engine.findPeopleForCampaign(campaign.id, Date.now() + 60_000)).toMatchObject({ searched: 1, added: 1, reachable: 1 });
+    // Exa found someone, so the web search didn't run again.
+    expect(harness.webPeopleSearches.length).toBe(webBefore);
+    expect(harness.exaPeopleSearches.at(-1)).toBe(tried.name);
+    expect(await staffOf(tried.id)).toEqual([expect.objectContaining({ name: "Tia Lead", linkedinUrl: `https://www.linkedin.com/in/tia-${n}`, stage: "new" })]);
+
+    // Nobody this time: the web search fills in, and both wait a month.
+    await db.delete(schema.people).where(eq(schema.people.companyId, tried.id));
+    await db.update(schema.companies).set({ metadata: { peopleSearchedAt: "2026-01-01T00:00:00.000Z" } }).where(eq(schema.companies.id, tried.id));
+    harness.exaPeople[tried.name] = [];
+    await engine.findPeopleForCompany(tried.id, { linkedin: false });
+    expect(harness.webPeopleSearches.at(-1)).toBe(tried.name);
+    const [after] = await db.select().from(schema.companies).where(eq(schema.companies.id, tried.id));
+    expect(after!.metadata).toMatchObject({ exaPeopleSearchedAt: expect.any(String), webPeopleSearchedAt: expect.any(String) });
+    await db.update(schema.companies).set({ metadata: { ...after!.metadata, peopleSearchedAt: "2026-01-01T00:00:00.000Z" } }).where(eq(schema.companies.id, tried.id));
+    expect((await queries.loadCampaign(campaign.id))!.shortOfPeople).toEqual({ companies: 1, searchable: 0 });
   });
 
   it("joins a web search's full names and LinkedIn profiles to Apollo's first names, one person each", async () => {

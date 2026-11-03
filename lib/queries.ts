@@ -845,12 +845,13 @@ export async function loadCategoryOptions(projectId: string | null = null) {
 }
 
 export async function loadSettingsData() {
-  const [settings, connections, runtime, github, apollo, linkedin] = await Promise.all([
+  const [settings, connections, runtime, github, apollo, exa, linkedin] = await Promise.all([
     loadSettings(),
     listConnections(),
     loadRuntimeState(),
     loadApiKey("github"),
     loadApiKey("apollo"),
+    loadApiKey("exa"),
     linkedinWorkerState(),
   ]);
   return {
@@ -861,6 +862,7 @@ export async function loadSettingsData() {
     keys: {
       github: github ? (connections.github ? "stored" : "env") : null,
       apollo: apollo ? (connections.apollo ? "stored" : "env") : null,
+      exa: exa ? (connections.exa ? "stored" : "env") : null,
     },
   } as const;
 }

@@ -574,16 +574,18 @@ export async function signOutLinkedinAction() {
   return run(() => workerClient().signOut(), ["/settings"]);
 }
 
-export async function saveApiKeyAction(provider: "github" | "apollo", token: string) {
+const KEY_LABELS = { github: "GitHub token", apollo: "Apollo key", exa: "Exa key" } as const;
+
+export async function saveApiKeyAction(provider: keyof typeof KEY_LABELS, token: string) {
   return run(async () => {
-    const parsedProvider = z.enum(["github", "apollo"]).parse(provider);
+    const parsedProvider = z.enum(["github", "apollo", "exa"]).parse(provider);
     const parsedToken = z.string().trim().min(8).max(500).parse(token);
-    await saveConnection(parsedProvider, parsedProvider === "github" ? "GitHub token" : "Apollo key", {
+    await saveConnection(parsedProvider, KEY_LABELS[parsedProvider], {
       token: parsedToken,
     });
   }, ["/settings", "/find"]);
 }
 
-export async function disconnectAction(provider: "gmail" | "github" | "apollo") {
-  return run(() => deleteConnection(z.enum(["gmail", "github", "apollo"]).parse(provider)), ["/settings"]);
+export async function disconnectAction(provider: "gmail" | "github" | "apollo" | "exa") {
+  return run(() => deleteConnection(z.enum(["gmail", "github", "apollo", "exa"]).parse(provider)), ["/settings"]);
 }

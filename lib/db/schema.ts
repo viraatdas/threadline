@@ -24,7 +24,7 @@ const timestamps = {
 // One row per provider (gmail, linkedin, github, apollo). Credentials are AES-256-GCM sealed;
 // the plaintext never touches a column, a log, or the client.
 export const connections = pgTable("connections", {
-  provider: text("provider").$type<"gmail" | "linkedin" | "github" | "apollo">().primaryKey(),
+  provider: text("provider").$type<"gmail" | "linkedin" | "github" | "apollo" | "exa">().primaryKey(),
   label: text("label").notNull(),
   credentialCiphertext: text("credential_ciphertext").notNull(),
   credentialKeyVersion: integer("credential_key_version").default(1).notNull(),

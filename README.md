@@ -59,6 +59,9 @@ Connect accounts in **Settings**:
   says LinkedIn is signed out.
 - **GitHub token** — fine-grained, no extra permissions; enables workflow search.
 - **Apollo key** — optional; adds people search by domain and verified emails.
+- **Exa key** — optional ([exa.ai](https://exa.ai)); the hourly job finds new
+  companies for each persona daily, and people search finds decision makers
+  from public profiles.
 
 Generate secrets with `openssl rand -base64 32` (`AUTH_SECRET`,
 `INTEGRATION_ENCRYPTION_KEY`, `CRON_SECRET`, `IMPORT_TOKEN`).

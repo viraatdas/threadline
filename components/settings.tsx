@@ -41,7 +41,7 @@ function ConnectionRow({ name, state, children }: { name: string; state: ReactNo
 function Connections({ data }: { data: SettingsData }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [keys, setKeys] = useState({ github: "", apollo: "" });
+  const [keys, setKeys] = useState({ github: "", apollo: "", exa: "" });
 
   const act = (work: () => Promise<{ ok: boolean; error?: string }>, success: string) =>
     startTransition(async () => {
@@ -140,6 +140,11 @@ function Connections({ data }: { data: SettingsData }) {
               key: "apollo",
               name: "Apollo API key",
               help: "Optional. Adds people search by company domain and verified email lookup (uses Apollo credits). Without it, people come from YC founder pages and LinkedIn, and emails are pattern guesses.",
+            },
+            {
+              key: "exa",
+              name: "Exa API key",
+              help: "Optional. Every day, finds new companies that match each persona, and finds the right people at good fits from public profiles (about $0.007 a search, from exa.ai).",
             },
           ] as const
         ).map(({ key, name, help }) => (

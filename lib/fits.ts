@@ -4,6 +4,7 @@ import { getDatabase } from "@/lib/db/client";
 import { categories, companies, fits, people, projects, type Fit } from "@/lib/db/schema";
 import type { Channel } from "@/lib/domain";
 import { stakeholderOf, unreachableOn, type FitView } from "@/lib/rank";
+import { loadApiKey } from "@/lib/store";
 
 // A company's fit for one project, with the project and persona it names.
 export type FitRow = Fit & {
@@ -116,9 +117,12 @@ export async function companiesShortOfPeople(scope: { projectId?: string | null;
     return Number.isNaN(age) ? Infinity : age;
   };
   const metadata = new Map(rows.map((row) => [row.id, row.metadata]));
+  // Each people source gets another try after a month; Exa only once it's set up.
+  const exa = Boolean(await loadApiKey("exa"));
   const searchable = short.filter((id) => {
     const meta = metadata.get(id) ?? {};
-    return since(meta.webPeopleSearchedAt) > 30 * DAY && since(meta.peopleSearchedAt) > DAY;
+    const stale = since(meta.webPeopleSearchedAt) > 30 * DAY || (exa && since(meta.exaPeopleSearchedAt) > 30 * DAY);
+    return stale && since(meta.peopleSearchedAt) > DAY;
   });
   return { short, searchable };
 }

@@ -54,6 +54,7 @@ import {
 } from "@/lib/linkedin";
 import { apolloCompanyFacts, apolloFindPeople, apolloRevealEmail } from "@/lib/sources/apollo";
 import { domainAcceptsMail, guessEmail } from "@/lib/sources/email-guess";
+import { exaFindCompanies, exaFindPeople } from "@/lib/sources/exa";
 import { checkOrgForMacCi } from "@/lib/sources/github";
 import type { FoundPerson } from "@/lib/sources/types";
 import { fetchWebsite } from "@/lib/sources/website";
@@ -207,12 +208,25 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
       notes.push(error instanceof Error ? error.message : "Apollo search failed.");
     }
   }
-  // The open web, mostly LinkedIn profiles: full names, titles and profile
-  // links, without using the owner's LinkedIn account.
-  const webPeople = await findPeopleOnWeb({ company, titles }).catch((error: unknown) => {
-    notes.push(`Web search for people: ${describeError(error)}`);
-    return null;
-  });
+  // Public profiles of people in those roles whose current job is here: full
+  // names, titles and LinkedIn links, without the owner's LinkedIn account.
+  const exaKey = await loadApiKey("exa");
+  let exaPeople: FoundPerson[] | null = null;
+  if (exaKey) {
+    try {
+      exaPeople = await exaFindPeople({ apiKey: exaKey, company, titles });
+      found.push(...exaPeople);
+    } catch (error) {
+      notes.push(describeError(error));
+    }
+  }
+  // The open web, mostly LinkedIn profiles, when Exa isn't set up or found no one.
+  const webPeople = exaPeople?.length
+    ? null
+    : await findPeopleOnWeb({ company, titles }).catch((error: unknown) => {
+        notes.push(`Web search for people: ${describeError(error)}`);
+        return null;
+      });
   for (const person of webPeople ?? []) {
     found.push({ name: person.name, ...(person.title ? { title: person.title } : {}), ...(person.linkedinUrl ? { linkedinUrl: person.linkedinUrl } : {}) });
   }
@@ -250,7 +264,11 @@ export async function findPeopleForCompany(companyId: string, options: { linkedi
   await database
     .update(companies)
     .set({
-      metadata: sql`${companies.metadata} || ${JSON.stringify({ peopleSearchedAt: searchedAt, ...(webPeople ? { webPeopleSearchedAt: searchedAt } : {}) })}::jsonb`,
+      metadata: sql`${companies.metadata} || ${JSON.stringify({
+        peopleSearchedAt: searchedAt,
+        ...(webPeople ? { webPeopleSearchedAt: searchedAt } : {}),
+        ...(exaPeople ? { exaPeopleSearchedAt: searchedAt } : {}),
+      })}::jsonb`,
     })
     .where(eq(companies.id, company.id));
 
@@ -1803,6 +1821,7 @@ export async function refresh(options: { inboxWaitMs?: number; fill?: boolean } 
 // (settings.dailyApolloLookups a day). Bounded per run and per day. It never
 // enrolls or contacts anyone.
 const RESEARCH_PER_RUN = 8;
+const EXA_COMPANIES_PER_DAY = 25;
 const PEOPLE_PER_RUN = 4;
 const APOLLO_COMPANIES_PER_DAY = 10;
 
@@ -1817,9 +1836,15 @@ export async function fillPipeline(deadline: number) {
   // A little under a day, so an hourly job lands on each audience daily.
   const sourcedAt = { ...state.sourcedAt };
   const audiences = await database
-    .select({ id: categories.id, name: categories.name, audience: categories.audience })
+    .select({ id: categories.id, name: categories.name, description: categories.description, audience: categories.audience })
     .from(categories)
     .where(and(eq(categories.active, true), isNotNull(categories.audience)));
+  const exaKey = await loadApiKey("exa");
+  // Exa leaves out every domain on file, so each day's search brings new companies.
+  const known = exaKey
+    ? (await database.select({ domain: companies.domain }).from(companies).where(isNotNull(companies.domain)).orderBy(desc(companies.createdAt)).limit(1200))
+        .map((row) => row.domain!)
+    : [];
   for (const category of audiences) {
     const query = category.audience?.trim();
     const last = sourcedAt[category.id];
@@ -1827,6 +1852,20 @@ export async function fillPipeline(deadline: number) {
     const found = await searchYcDirectory({ query, limit: 40 });
     if (!found.companies.length && found.warnings[0]) problems.push(`Sourcing for ${category.name}: ${found.warnings[0]}`);
     else done.sourced += (await ingest(found, { categoryId: category.id })).newCompanies;
+    if (exaKey) {
+      try {
+        const fromExa = await exaFindCompanies({
+          apiKey: exaKey,
+          query: `${category.description ?? category.name} Startups and small companies, under 200 people.`,
+          limit: EXA_COMPANIES_PER_DAY,
+          excludeDomains: known,
+        });
+        done.sourced += (await ingest(fromExa, { categoryId: category.id })).newCompanies;
+        known.unshift(...fromExa.companies.flatMap((company) => (company.domain ? [company.domain] : [])));
+      } catch (error) {
+        problems.push(`Exa sourcing for ${category.name}: ${describeError(error)}`);
+      }
+    }
     sourcedAt[category.id] = new Date().toISOString();
     await saveRuntimeState({ sourcedAt });
   }
@@ -1893,7 +1932,7 @@ export async function fillPipeline(deadline: number) {
     try {
       const result = await findPeopleForCompany(id, { linkedin: false });
       done.peopleFound += result.added;
-      if (result.notes.some((note) => note.startsWith("Apollo"))) problems.push(result.notes.find((note) => note.startsWith("Apollo"))!);
+      problems.push(...result.notes.filter((note) => note.startsWith("Apollo") || note.startsWith("Exa")));
     } catch (error) {
       await database.update(companies).set({ metadata: stamp("peopleSearchedAt") }).where(eq(companies.id, id));
       problems.push(`Finding people: ${describeError(error)}`);

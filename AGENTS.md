@@ -41,7 +41,7 @@ mirror) on 2026-10-31. That sync/backfill/analysis machinery is gone.
 3. **Owner-only.** Pages go through `requireOwner()`; every server action
    starts with `assertOwner()` (via `run()` in `app/(app)/actions.ts`); machine
    routes check a bearer secret in constant time (`lib/auth/machine.ts`).
-4. **Credentials are sealed.** Gmail/LinkedIn/GitHub/Apollo credentials live
+4. **Credentials are sealed.** Gmail/LinkedIn/GitHub/Apollo/Exa credentials live
    AES-256-GCM sealed in `connections` (`lib/store.ts`, AAD = provider), keyed
    by `INTEGRATION_ENCRYPTION_KEY`. Never log message bodies, model output, or
    credentials.
@@ -98,8 +98,10 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    (or the one asked for) and writes that fit's hook. Drafts use the fit of
    the campaign's project.
 3. **Find people** (`findPeopleForCompany`): YC founder page → Apollo (if key)
-   → a web search (`findPeopleOnWeb`: full names, titles and LinkedIn profile
-   URLs, kept only when the search cited them) → LinkedIn search (if
+   → Exa people search (if key; `exaFindPeople`: public profiles in the
+   target roles whose current job is at this company) → a web search when Exa
+   isn't set up or found no one (`findPeopleOnWeb`: full names, titles and
+   LinkedIn profile URLs, kept only when the search cited them) → LinkedIn search (if
    connected, only when <2 found). Apollo's first-name-only "Jane" and the
    web's "Jane Doe" in the same kind of role become one person
    (`dedupePeople`, `completeFirstNames`). Missing emails get a
@@ -107,7 +109,8 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    to have ≤50 people, with MX), marked `guessed`. A campaign's **Find people** (`findPeopleForCampaign`) runs this
    for its good fits (60+, its personas' or its project's) that have no
    decider or champion its first step reaches (`companiesShortOfPeople`;
-   each company at most once a month), best fit first, then for an
+   each company at most once a month per source: `webPeopleSearchedAt`,
+   `exaPeopleSearchedAt`), best fit first, then for an
    email-first campaign looks up up to 5 Apollo emails for deciders and
    champions at fits still short. It never enrolls.
 4. **Enroll** first holds back anyone another project is talking to
@@ -149,12 +152,14 @@ Vitest (+ PGlite) · pnpm 10 · Node 24.
    What it finds, plus any refresh errors, goes to `runtime.health` and shows
    as "Needs attention" on Today, as does a refresh older than 3h.
 8. **Hourly fill** (cron only, `fillPipeline`, bounded to ~230s): source each
-   active category's `audience` from the YC directory daily (filed under that
-   persona), research up to 8 unresearched fits (each against its own project),
+   active category's `audience` from the YC directory daily, plus up to 25
+   companies matching its description from Exa (if key; `exaFindCompanies`,
+   leaving out every domain on file so each day's are new), filed under that
+   persona; research up to 8 unresearched fits (each against its own project),
    look up size and funding for companies scoring 60+ in any project (Apollo organization lookup, one
    credit each, 10/day, `runtime.apolloCompanyLookups`; a company Apollo
    doesn't know is stamped `metadata.apolloUnknown` and not asked again), find
-   people (YC + Apollo + web search, no LinkedIn) for up to 4 companies scoring 60+
+   people (YC + Apollo + Exa or web search, no LinkedIn) for up to 4 companies scoring 60+
    with no decider or champion to email or LinkedIn (`companiesShortOfPeople`),
    and look up Apollo emails for the best deciders/champions
    (`settings.dailyApolloLookups`, default 25,
@@ -204,7 +209,7 @@ migrations with `pnpm db:migrate` before traffic. Reliable deploy path:
 Env: `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_URL`,
 `OWNER_EMAIL`, `DATABASE_URL`, `INTEGRATION_ENCRYPTION_KEY`(+`_VERSION`),
 `CRON_SECRET`, `IMPORT_TOKEN`, `GMAIL_OAUTH_REDIRECT_URI`,
-`OPENROUTER_API_KEY`; optional `GITHUB_TOKEN`, `APOLLO_API_KEY` (or paste them
+`OPENROUTER_API_KEY`; optional `GITHUB_TOKEN`, `APOLLO_API_KEY`, `EXA_API_KEY` (or paste them
 in Settings), `AI_RESEARCH_MODEL`, `AI_DRAFT_MODEL`, `BROWSER_WORKER_URL` + `BROWSER_WORKER_TOKEN`
 (LinkedIn). The worker's own Fly secrets: `BROWSER_WORKER_TOKEN`,
 `OPENROUTER_API_KEY`, `TS_AUTHKEY` (first boot only), `TS_EXIT_NODE`; optional

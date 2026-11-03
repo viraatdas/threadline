@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS, settingsSchema, type Settings } from "@/lib/domain";
 import { openCredential, sealCredential } from "@/lib/security/credentials";
 import { getEncryptionEnvironment } from "@/lib/security/env";
 
-export type Provider = "gmail" | "linkedin" | "github" | "apollo";
+export type Provider = "gmail" | "linkedin" | "github" | "apollo" | "exa";
 
 // The AAD binds a ciphertext to its provider, so a sealed LinkedIn token can
 // never be replayed as a Gmail credential.
@@ -127,10 +127,12 @@ function stripUndefined<T extends object>(value: T): Partial<T> {
 
 // GitHub and Apollo keys can be pasted in Settings (sealed like the others)
 // or provided as deployment env vars; the stored one wins.
-export async function loadApiKey(provider: "github" | "apollo"): Promise<string | null> {
+const KEY_ENV = { github: "GITHUB_TOKEN", apollo: "APOLLO_API_KEY", exa: "EXA_API_KEY" } as const;
+
+export async function loadApiKey(provider: keyof typeof KEY_ENV): Promise<string | null> {
   const stored = await loadConnection<{ token?: unknown }>(provider).catch(() => null);
   if (stored && typeof stored.credentials.token === "string") return stored.credentials.token;
-  return (provider === "github" ? process.env.GITHUB_TOKEN : process.env.APOLLO_API_KEY) || null;
+  return process.env[KEY_ENV[provider]] || null;
 }
 
 interface RuntimeState {
