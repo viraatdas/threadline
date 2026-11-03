@@ -1,8 +1,8 @@
 {
-  "version": 4,
-  "sketchSeq": 2,
-  "interpretedBy": "claude",
-  "updatedAt": "2026-11-03T23:45:44.372Z",
+  "version": 5,
+  "sketchSeq": 3,
+  "interpretedBy": "vibeprint",
+  "updatedAt": "2026-11-03T23:47:59.816Z",
   "nodes": [
     {
       "id": "n_web_app",
@@ -30,6 +30,46 @@
       "description": "Owner-only pages (Today, Find, People, Pipeline, Campaigns, Settings) and the server actions behind every button"
     },
     {
+      "id": "n_scout_cli",
+      "label": "Scout CLI",
+      "kind": "client",
+      "tags": [
+        "tsx",
+        "scripts/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapUGLln4wTS90",
+        "shape:map4leNBN-VwCI"
+      ],
+      "bounds": {
+        "x": 666.9,
+        "y": -1.7,
+        "w": 175,
+        "h": 91.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code",
+      "description": "Local finder using the owner's yc/gh/bird logins; pushes results to /api/import"
+    },
+    {
+      "id": "n_box_1",
+      "label": "Box 1",
+      "tags": [],
+      "shapeIds": [
+        "shape:EBRix3RY3edChGHnlxe6L"
+      ],
+      "bounds": {
+        "x": 1135.8,
+        "y": 23.4,
+        "w": 46.1,
+        "h": 51.9
+      },
+      "origin": "ink",
+      "status": "planned"
+    },
+    {
       "id": "n_api_routes",
       "label": "API routes",
       "kind": "service",
@@ -51,32 +91,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Cron refresh, CLI import, Gmail OAuth and LinkedIn sign-in screen, behind bearer or owner auth",
-      "statusDetail": "in the code"
-    },
-    {
-      "id": "n_scout_cli",
-      "label": "Scout CLI",
-      "kind": "client",
-      "tags": [
-        "tsx",
-        "scripts/"
-      ],
-      "fromCode": true,
-      "shapeIds": [
-        "shape:mapUGLln4wTS90",
-        "shape:map4leNBN-VwCI"
-      ],
-      "bounds": {
-        "x": 666.9,
-        "y": -1.7,
-        "w": 175,
-        "h": 91.5
-      },
-      "origin": "ink",
-      "status": "done",
-      "description": "Local finder using the owner's yc/gh/bird logins; pushes results to /api/import",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Cron refresh, CLI import, Gmail OAuth and LinkedIn sign-in screen, behind bearer or owner auth"
     },
     {
       "id": "n_outbound_engine",
@@ -100,31 +116,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Research, find people, enroll, draft, send, reply detection, refresh and hourly fill; ingest, loaders and sealed store",
-      "statusDetail": "in the code"
-    },
-    {
-      "id": "n_sources",
-      "label": "Sources",
-      "kind": "module",
-      "tags": [
-        "lib/sources/"
-      ],
-      "fromCode": true,
-      "shapeIds": [
-        "shape:mapLoOj8ouMXF4",
-        "shape:map56Lhy1rRkS4"
-      ],
-      "bounds": {
-        "x": 728.4,
-        "y": 651.7,
-        "w": 150.5,
-        "h": 92.3
-      },
-      "origin": "ink",
-      "status": "done",
-      "description": "Fetch-and-parse finders for YC, GitHub, HN, X, websites, Apollo and Exa; never touch the DB",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Research, find people, enroll, draft, send, reply detection, refresh and hourly fill; ingest, loaders and sealed store"
     },
     {
       "id": "n_linkedin_worker",
@@ -148,8 +141,31 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Chromium driven by an AI agent; queues one LinkedIn action at a time; sign-in view, profile on a volume",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Chromium driven by an AI agent; queues one LinkedIn action at a time; sign-in view, profile on a volume"
+    },
+    {
+      "id": "n_sources",
+      "label": "Sources",
+      "kind": "module",
+      "tags": [
+        "lib/sources/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapLoOj8ouMXF4",
+        "shape:map56Lhy1rRkS4"
+      ],
+      "bounds": {
+        "x": 728.4,
+        "y": 651.7,
+        "w": 150.5,
+        "h": 92.3
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code",
+      "description": "Fetch-and-parse finders for YC, GitHub, HN, X, websites, Apollo and Exa; never touch the DB"
     },
     {
       "id": "n_postgres",
@@ -175,6 +191,29 @@
       "description": "Projects, personas, companies, fits, people, signals, campaigns, messages, sealed connections"
     },
     {
+      "id": "n_linkedin",
+      "label": "LinkedIn",
+      "kind": "external",
+      "tags": [
+        "external"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapKmPhwG8n_5o",
+        "shape:mapFC1UT7bqEWs"
+      ],
+      "bounds": {
+        "x": 247.8,
+        "y": 873.1,
+        "w": 162.9,
+        "h": 89.1
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code",
+      "description": "linkedin.com, reached only through the owner's Tailscale exit node"
+    },
+    {
       "id": "n_openrouter",
       "label": "OpenRouter",
       "kind": "external",
@@ -194,8 +233,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Claude models for research, drafts, reply labels, web search and the browser agent",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Claude models for research, drafts, reply labels, web search and the browser agent"
     },
     {
       "id": "n_gmail_api",
@@ -217,34 +256,21 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "OAuth, threaded sends, reading replies and bounces",
-      "statusDetail": "in the code"
-    },
-    {
-      "id": "n_linkedin",
-      "label": "LinkedIn",
-      "kind": "external",
-      "tags": [
-        "external"
-      ],
-      "fromCode": true,
-      "shapeIds": [
-        "shape:mapKmPhwG8n_5o",
-        "shape:mapFC1UT7bqEWs"
-      ],
-      "bounds": {
-        "x": 247.8,
-        "y": 873.1,
-        "w": 162.9,
-        "h": 89.1
-      },
-      "origin": "ink",
-      "status": "done",
-      "description": "linkedin.com, reached only through the owner's Tailscale exit node",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "OAuth, threaded sends, reading replies and bounces"
     }
   ],
   "edges": [
+    {
+      "id": "e_scout_cli__api_routes",
+      "from": "n_scout_cli",
+      "to": "n_api_routes",
+      "label": "HTTP import",
+      "shapeIds": [
+        "shape:maptYgqQGwiXPQ"
+      ],
+      "origin": "ink"
+    },
     {
       "id": "e_web_app__outbound_engine",
       "from": "n_web_app",
@@ -252,6 +278,15 @@
       "label": "actions",
       "shapeIds": [
         "shape:mapfzMFKa9IAvo"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_scout_cli__sources",
+      "from": "n_scout_cli",
+      "to": "n_sources",
+      "shapeIds": [
+        "shape:mapPOSL23QKXl0"
       ],
       "origin": "ink"
     },
@@ -266,21 +301,39 @@
       "origin": "ink"
     },
     {
-      "id": "e_scout_cli__api_routes",
-      "from": "n_scout_cli",
-      "to": "n_api_routes",
-      "label": "HTTP import",
+      "id": "e_outbound_engine__postgres",
+      "from": "n_outbound_engine",
+      "to": "n_postgres",
+      "label": "SQL",
       "shapeIds": [
-        "shape:maptYgqQGwiXPQ"
+        "shape:mapP3eP4Bkhuls"
       ],
       "origin": "ink"
     },
     {
-      "id": "e_scout_cli__sources",
-      "from": "n_scout_cli",
-      "to": "n_sources",
+      "id": "e_outbound_engine__linkedin_worker",
+      "from": "n_outbound_engine",
+      "to": "n_linkedin_worker",
       "shapeIds": [
-        "shape:mapPOSL23QKXl0"
+        "shape:mapP2HahNnaB6U"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_outbound_engine__openrouter",
+      "from": "n_outbound_engine",
+      "to": "n_openrouter",
+      "shapeIds": [
+        "shape:mapRPFcl6OQfCE"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_outbound_engine__gmail_api",
+      "from": "n_outbound_engine",
+      "to": "n_gmail_api",
+      "shapeIds": [
+        "shape:mapzrScdYDew24"
       ],
       "origin": "ink"
     },
@@ -294,50 +347,9 @@
       "origin": "ink"
     },
     {
-      "id": "e_outbound_engine__postgres",
-      "from": "n_outbound_engine",
-      "to": "n_postgres",
-      "label": "SQL",
-      "shapeIds": [
-        "shape:mapP3eP4Bkhuls"
-      ],
-      "origin": "ink"
-    },
-    {
-      "id": "e_outbound_engine__openrouter",
-      "from": "n_outbound_engine",
-      "to": "n_openrouter",
-      "label": "LLM",
-      "shapeIds": [
-        "shape:mapRPFcl6OQfCE"
-      ],
-      "origin": "ink"
-    },
-    {
-      "id": "e_outbound_engine__gmail_api",
-      "from": "n_outbound_engine",
-      "to": "n_gmail_api",
-      "label": "REST",
-      "shapeIds": [
-        "shape:mapzrScdYDew24"
-      ],
-      "origin": "ink"
-    },
-    {
-      "id": "e_outbound_engine__linkedin_worker",
-      "from": "n_outbound_engine",
-      "to": "n_linkedin_worker",
-      "label": "HTTP runs",
-      "shapeIds": [
-        "shape:mapP2HahNnaB6U"
-      ],
-      "origin": "ink"
-    },
-    {
       "id": "e_linkedin_worker__linkedin",
       "from": "n_linkedin_worker",
       "to": "n_linkedin",
-      "label": "CDP via Tailscale",
       "shapeIds": [
         "shape:mapndnSEueIc4g"
       ],
