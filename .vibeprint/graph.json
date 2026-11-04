@@ -1,9 +1,33 @@
 {
-  "version": 9,
-  "sketchSeq": 5,
-  "interpretedBy": "claude",
-  "updatedAt": "2026-11-04T03:10:10.497Z",
+  "version": 10,
+  "sketchSeq": 6,
+  "interpretedBy": "vibeprint",
+  "updatedAt": "2026-11-04T03:10:49.842Z",
   "nodes": [
+    {
+      "id": "n_scout_cli",
+      "label": "Scout CLI",
+      "kind": "client",
+      "tags": [
+        "tsx",
+        "scripts/scout.ts"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapajM1ZGmK2qM",
+        "shape:mapC7l_hl9Jfaw"
+      ],
+      "bounds": {
+        "x": 465.4,
+        "y": -1.7,
+        "w": 175,
+        "h": 91.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code",
+      "description": "Local finders using the owner's yc, gh and bird logins; pushes results to /api/import"
+    },
     {
       "id": "n_web_app",
       "label": "Web app",
@@ -30,30 +54,6 @@
       "description": "Owner-only pages (Today, Find, People, Pipeline, Campaigns, Settings), server actions, cron and import routes"
     },
     {
-      "id": "n_scout_cli",
-      "label": "Scout CLI",
-      "kind": "client",
-      "tags": [
-        "tsx",
-        "scripts/scout.ts"
-      ],
-      "fromCode": true,
-      "shapeIds": [
-        "shape:mapajM1ZGmK2qM",
-        "shape:mapC7l_hl9Jfaw"
-      ],
-      "bounds": {
-        "x": 465.4,
-        "y": -1.7,
-        "w": 175,
-        "h": 91.5
-      },
-      "origin": "ink",
-      "status": "done",
-      "description": "Local finders using the owner's yc, gh and bird logins; pushes results to /api/import",
-      "statusDetail": "in the code"
-    },
-    {
       "id": "n_engine",
       "label": "Engine",
       "kind": "module",
@@ -74,8 +74,31 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Research, find people, enroll, draft, the single send path, reply checks, hourly fill, page loaders",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Research, find people, enroll, draft, the single send path, reply checks, hourly fill, page loaders"
+    },
+    {
+      "id": "n_sources",
+      "label": "Sources",
+      "kind": "module",
+      "tags": [
+        "lib/sources/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapjKr2XVNt1jE",
+        "shape:mapcIGajZVOHlo"
+      ],
+      "bounds": {
+        "x": 126.9,
+        "y": 801.7,
+        "w": 150.5,
+        "h": 92.3
+      },
+      "origin": "ink",
+      "status": "done",
+      "statusDetail": "in the code",
+      "description": "Pure fetch-and-parse finders: YC, GitHub, HN, X, Apollo, Exa, website scrape"
     },
     {
       "id": "n_ai",
@@ -98,31 +121,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Scores company fit, drafts steps and replies, labels replies, web people search",
-      "statusDetail": "in the code"
-    },
-    {
-      "id": "n_sources",
-      "label": "Sources",
-      "kind": "module",
-      "tags": [
-        "lib/sources/"
-      ],
-      "fromCode": true,
-      "shapeIds": [
-        "shape:mapjKr2XVNt1jE",
-        "shape:mapcIGajZVOHlo"
-      ],
-      "bounds": {
-        "x": 126.9,
-        "y": 801.7,
-        "w": 150.5,
-        "h": 92.3
-      },
-      "origin": "ink",
-      "status": "done",
-      "description": "Pure fetch-and-parse finders: YC, GitHub, HN, X, Apollo, Exa, website scrape",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Scores company fit, drafts steps and replies, labels replies, web people search"
     },
     {
       "id": "n_linkedin_worker",
@@ -146,8 +146,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Chromium agent that runs one LinkedIn action at a time from a queue, plus the sign-in view",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Chromium agent that runs one LinkedIn action at a time from a queue, plus the sign-in view"
     },
     {
       "id": "n_postgres",
@@ -193,8 +193,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "LLM gateway for Claude models used for research, drafting and the browser agent",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "LLM gateway for Claude models used for research, drafting and the browser agent"
     },
     {
       "id": "n_gmail",
@@ -216,8 +216,8 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Sends threaded emails and reads replies and bounces via OAuth",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Sends threaded emails and reads replies and bounces via OAuth"
     },
     {
       "id": "n_linkedin",
@@ -239,17 +239,17 @@
       },
       "origin": "ink",
       "status": "done",
-      "description": "Invites, messages, people search, inbox and posts, reached via the owner's home exit node",
-      "statusDetail": "in the code"
+      "statusDetail": "in the code",
+      "description": "Invites, messages, people search, inbox and posts, reached via the owner's home exit node"
     }
   ],
   "edges": [
     {
-      "id": "e_web_app__engine",
-      "from": "n_web_app",
-      "to": "n_engine",
+      "id": "e_scout_cli__sources",
+      "from": "n_scout_cli",
+      "to": "n_sources",
       "shapeIds": [
-        "shape:mapI6broDN0BIo"
+        "shape:mapmzl6ekrRlGs"
       ],
       "origin": "ink"
     },
@@ -264,11 +264,11 @@
       "origin": "ink"
     },
     {
-      "id": "e_scout_cli__sources",
-      "from": "n_scout_cli",
-      "to": "n_sources",
+      "id": "e_web_app__engine",
+      "from": "n_web_app",
+      "to": "n_engine",
       "shapeIds": [
-        "shape:mapmzl6ekrRlGs"
+        "shape:mapI6broDN0BIo"
       ],
       "origin": "ink"
     },
@@ -301,15 +301,6 @@
       "origin": "ink"
     },
     {
-      "id": "e_ai__openrouter",
-      "from": "n_ai",
-      "to": "n_openrouter",
-      "shapeIds": [
-        "shape:mapUgkR0InbCGQ"
-      ],
-      "origin": "ink"
-    },
-    {
       "id": "e_engine__gmail",
       "from": "n_engine",
       "to": "n_gmail",
@@ -330,12 +321,11 @@
       "origin": "ink"
     },
     {
-      "id": "e_linkedin_worker__linkedin",
-      "from": "n_linkedin_worker",
-      "to": "n_linkedin",
-      "label": "Tailscale",
+      "id": "e_ai__openrouter",
+      "from": "n_ai",
+      "to": "n_openrouter",
       "shapeIds": [
-        "shape:mapu-6HpNggvSA"
+        "shape:mapUgkR0InbCGQ"
       ],
       "origin": "ink"
     },
@@ -345,6 +335,16 @@
       "to": "n_openrouter",
       "shapeIds": [
         "shape:mapK76MfRUh4FU"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_linkedin_worker__linkedin",
+      "from": "n_linkedin_worker",
+      "to": "n_linkedin",
+      "label": "Tailscale",
+      "shapeIds": [
+        "shape:mapu-6HpNggvSA"
       ],
       "origin": "ink"
     }
