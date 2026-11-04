@@ -1,71 +1,152 @@
 {
-  "version": 7,
-  "sketchSeq": 4,
-  "interpretedBy": "vibeprint",
-  "updatedAt": "2026-11-04T03:09:19.057Z",
+  "version": 9,
+  "sketchSeq": 5,
+  "interpretedBy": "claude",
+  "updatedAt": "2026-11-04T03:10:10.497Z",
   "nodes": [
-    {
-      "id": "n_box_1",
-      "label": "Box 1",
-      "tags": [],
-      "shapeIds": [
-        "shape:EBRix3RY3edChGHnlxe6L"
-      ],
-      "bounds": {
-        "x": 1135.8,
-        "y": 23.4,
-        "w": 46.1,
-        "h": 51.9
-      },
-      "origin": "ink",
-      "status": "planned"
-    },
     {
       "id": "n_web_app",
       "label": "Web app",
       "kind": "client",
       "tags": [
         "Next.js",
-        "React"
+        "Vercel",
+        "app/"
       ],
       "fromCode": true,
       "shapeIds": [
-        "shape:map-P_vhIFwVtY",
-        "shape:mapSbRzeyePN38"
+        "shape:mapImvcntzBX_8",
+        "shape:map42v04Ib1GdM"
       ],
       "bounds": {
-        "x": 83.9,
-        "y": -0.7,
-        "w": 152.5,
-        "h": 88.9
+        "x": 477.7,
+        "y": 266.6,
+        "w": 151.3,
+        "h": 89.6
       },
       "origin": "ink",
       "status": "done",
       "statusDetail": "in the code",
-      "description": "Owner-only pages (Today, Find, People, Pipeline, Campaigns, Settings) and the server actions behind every button"
+      "description": "Owner-only pages (Today, Find, People, Pipeline, Campaigns, Settings), server actions, cron and import routes"
     },
     {
-      "id": "n_browser",
-      "label": "Browser",
-      "kind": "service",
+      "id": "n_scout_cli",
+      "label": "Scout CLI",
+      "kind": "client",
       "tags": [
+        "tsx",
+        "scripts/scout.ts"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapajM1ZGmK2qM",
+        "shape:mapC7l_hl9Jfaw"
+      ],
+      "bounds": {
+        "x": 465.4,
+        "y": -1.7,
+        "w": 175,
+        "h": 91.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Local finders using the owner's yc, gh and bird logins; pushes results to /api/import",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_engine",
+      "label": "Engine",
+      "kind": "module",
+      "tags": [
+        "Drizzle",
+        "lib/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapO68mvtK0zNQ",
+        "shape:map974A8uYkvc0"
+      ],
+      "bounds": {
+        "x": 555.6,
+        "y": 536.2,
+        "w": 153.7,
+        "h": 90
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Research, find people, enroll, draft, the single send path, reply checks, hourly fill, page loaders",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_ai",
+      "label": "AI",
+      "kind": "module",
+      "tags": [
+        "AI SDK",
+        "lib/ai.ts"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:maput_DsXvf7Cg",
+        "shape:mapga3LZ-MlySY"
+      ],
+      "bounds": {
+        "x": 428.2,
+        "y": 801.7,
+        "w": 151.8,
+        "h": 92.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Scores company fit, drafts steps and replies, labels replies, web people search",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_sources",
+      "label": "Sources",
+      "kind": "module",
+      "tags": [
+        "lib/sources/"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapjKr2XVNt1jE",
+        "shape:mapcIGajZVOHlo"
+      ],
+      "bounds": {
+        "x": 126.9,
+        "y": 801.7,
+        "w": 150.5,
+        "h": 92.3
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Pure fetch-and-parse finders: YC, GitHub, HN, X, Apollo, Exa, website scrape",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_linkedin_worker",
+      "label": "LinkedIn worker",
+      "kind": "worker",
+      "tags": [
+        "browser-use",
         "Fly.io",
         "browser/"
       ],
       "fromCode": true,
       "shapeIds": [
-        "shape:mapWleE4KjhpRA",
-        "shape:mapdpvgZHkwI6E"
+        "shape:mapvd-eZLVJo7Y",
+        "shape:mapted44nWeD94"
       ],
       "bounds": {
-        "x": 163.4,
-        "y": 269.2,
-        "w": 152.7,
-        "h": 87.9
+        "x": 726.4,
+        "y": 804.7,
+        "w": 252.5,
+        "h": 88.5
       },
       "origin": "ink",
       "status": "done",
-      "description": "Code: browser/",
+      "description": "Chromium agent that runs one LinkedIn action at a time from a queue, plus the sign-in view",
       "statusDetail": "in the code"
     },
     {
@@ -73,43 +154,197 @@
       "label": "Postgres",
       "kind": "database",
       "tags": [
-        "database"
+        "AWS RDS"
       ],
       "fromCode": true,
       "shapeIds": [
-        "shape:maplcsvzEymTk4",
-        "shape:mapkxUt9_1VZLo",
-        "shape:mapWGz7FLY1pyY"
+        "shape:mapF7NJbuS-u2w",
+        "shape:mapIbLyKqV1H4I",
+        "shape:mapINKnee9KrMg"
       ],
       "bounds": {
-        "x": -0.4,
-        "y": 535.9,
+        "x": -0.3,
+        "y": 1071.5,
         "w": 160.9,
-        "h": 100.3
+        "h": 100.8
       },
       "origin": "ink",
       "status": "done",
       "statusDetail": "in the code",
       "description": "Projects, personas, companies, fits, people, signals, campaigns, messages, sealed connections"
+    },
+    {
+      "id": "n_openrouter",
+      "label": "OpenRouter",
+      "kind": "external",
+      "tags": [
+        "external"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapZOJXvZJibBI",
+        "shape:mapp5Ck61L_zGs"
+      ],
+      "bounds": {
+        "x": 308,
+        "y": 1072.1,
+        "w": 189.1,
+        "h": 88.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "LLM gateway for Claude models used for research, drafting and the browser agent",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_gmail",
+      "label": "Gmail",
+      "kind": "external",
+      "tags": [
+        "external"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapqs8CdzKb_y4",
+        "shape:map87sMb5njLYc"
+      ],
+      "bounds": {
+        "x": 644.4,
+        "y": 1070.6,
+        "w": 153.3,
+        "h": 90.5
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Sends threaded emails and reads replies and bounces via OAuth",
+      "statusDetail": "in the code"
+    },
+    {
+      "id": "n_linkedin",
+      "label": "LinkedIn",
+      "kind": "external",
+      "tags": [
+        "external"
+      ],
+      "fromCode": true,
+      "shapeIds": [
+        "shape:mapWEcpJPReP5s",
+        "shape:mapI1qdyJDoFwY"
+      ],
+      "bounds": {
+        "x": 943.8,
+        "y": 1073.1,
+        "w": 162.9,
+        "h": 89.1
+      },
+      "origin": "ink",
+      "status": "done",
+      "description": "Invites, messages, people search, inbox and posts, reached via the owner's home exit node",
+      "statusDetail": "in the code"
     }
   ],
   "edges": [
     {
-      "id": "e_web_app__postgres",
+      "id": "e_web_app__engine",
       "from": "n_web_app",
-      "to": "n_postgres",
+      "to": "n_engine",
       "shapeIds": [
-        "shape:map3q_9HQBaISQ"
+        "shape:mapI6broDN0BIo"
       ],
       "origin": "ink"
     },
     {
-      "id": "e_web_app__browser",
-      "from": "n_web_app",
-      "to": "n_browser",
-      "label": "HTTP",
+      "id": "e_scout_cli__web_app",
+      "from": "n_scout_cli",
+      "to": "n_web_app",
+      "label": "import",
       "shapeIds": [
-        "shape:map2FpQEahAtQA"
+        "shape:mapKDmkVc7BwGg"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_scout_cli__sources",
+      "from": "n_scout_cli",
+      "to": "n_sources",
+      "shapeIds": [
+        "shape:mapmzl6ekrRlGs"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_engine__postgres",
+      "from": "n_engine",
+      "to": "n_postgres",
+      "label": "SQL",
+      "shapeIds": [
+        "shape:mapdFdhd_pG6I0"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_engine__sources",
+      "from": "n_engine",
+      "to": "n_sources",
+      "shapeIds": [
+        "shape:mapsKF55UtvqEk"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_engine__ai",
+      "from": "n_engine",
+      "to": "n_ai",
+      "shapeIds": [
+        "shape:mapXl_8HYKNY_g"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_ai__openrouter",
+      "from": "n_ai",
+      "to": "n_openrouter",
+      "shapeIds": [
+        "shape:mapUgkR0InbCGQ"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_engine__gmail",
+      "from": "n_engine",
+      "to": "n_gmail",
+      "label": "OAuth",
+      "shapeIds": [
+        "shape:map4Obqr4bc4Q8"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_engine__linkedin_worker",
+      "from": "n_engine",
+      "to": "n_linkedin_worker",
+      "label": "runs",
+      "shapeIds": [
+        "shape:mapt84gR-4bZfo"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_linkedin_worker__linkedin",
+      "from": "n_linkedin_worker",
+      "to": "n_linkedin",
+      "label": "Tailscale",
+      "shapeIds": [
+        "shape:mapu-6HpNggvSA"
+      ],
+      "origin": "ink"
+    },
+    {
+      "id": "e_linkedin_worker__openrouter",
+      "from": "n_linkedin_worker",
+      "to": "n_openrouter",
+      "shapeIds": [
+        "shape:mapK76MfRUh4FU"
       ],
       "origin": "ink"
     }
