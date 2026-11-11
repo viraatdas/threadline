@@ -13,7 +13,7 @@ import type { WebsiteSnapshot } from "@/lib/sources/website";
 const RESEARCH_MODEL = process.env.AI_RESEARCH_MODEL ?? "anthropic/claude-haiku-5.5";
 const DRAFT_MODEL = process.env.AI_DRAFT_MODEL ?? "anthropic/claude-sonnet-5.5";
 
-export const EMAIL_SUBJECT_GUIDANCE = "Subject: 3–8 words, a concrete technical topic or practical question tied to this recipient's actual project and the email body. Prefer the project name plus the relevant workflow (Mac builds, agent testing, or simulators); preserve names and technical capitalization such as iOS, macOS, CI, and Xcode. Make the subject understandable on its own. Avoid generic 'quick question', vague 'thoughts?', sales slogans, credit or price bait, invented pain, and fake Re:/Fwd: prefixes. Do not cram in the full pitch or force every subject into the same template.";
+export const EMAIL_SUBJECT_GUIDANCE = "Subject: a short, plainspoken question about whether the product would help. For Offstage, prefer 'Would macOS sandboxes be helpful?' or a close, natural variation such as 'Would a Mac sandbox help your agents?'. Keep it simple and low-pressure, usually 5–9 words; preserve macOS capitalization. Match the use case in the body without assuming pain. Do not lead with project names, technical jargon, pricing, credits, sales slogans, or fake Re:/Fwd: prefixes.";
 
 function model(id: string): LanguageModel {
   const apiKey = process.env.OPENROUTER_API_KEY;
