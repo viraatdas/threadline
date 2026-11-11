@@ -126,4 +126,11 @@ describe("apollo", () => {
     const error = await apolloCompanyFacts({ apiKey: "key-123", domain: "acme.io", fetch: fakeFetch(() => json({ error: "no credits key-123" }, 422)) }).catch((e: Error) => e);
     expect((error as Error).message).toBe("Apollo company lookup failed (HTTP 422)");
   });
+
+  it("explains exhausted credits without exposing Apollo's response or credentials", async () => {
+    const fetch = fakeFetch(() => json({ error: "You have insufficient credits! <a>Upgrade</a> private-key" }, 422));
+    const message = "Apollo credits are exhausted. Add credits in Apollo to resume email and company lookups.";
+    await expect(apolloCompanyFacts({ apiKey: "private-key", domain: "acme.io", fetch })).rejects.toThrow(message);
+    await expect(apolloRevealEmail({ apiKey: "private-key", name: "Ada Lovelace", domain: "acme.io", fetch })).rejects.toThrow(message);
+  });
 });

@@ -1,4 +1,4 @@
-// Optional Apollo.io lookups. Errors carry the HTTP status only — never the
+// Optional Apollo.io lookups. Errors use our own messages — never the
 // response body or the API key.
 import { z } from "zod";
 
@@ -62,6 +62,12 @@ async function request(url: string, init: { method: "GET" | "POST"; body?: strin
     throw new Error(`Apollo ${label} ${describeFetchError(error)}`);
   }
   if (!res.ok) {
+    if (res.status === 422) {
+      const parsed = z.object({ error: z.string() }).safeParse(await res.json().catch(() => null));
+      if (parsed.success && /insufficient credits/i.test(parsed.data.error)) {
+        throw new Error("Apollo credits are exhausted. Add credits in Apollo to resume email and company lookups.");
+      }
+    }
     await res.body?.cancel().catch(() => undefined);
     throw new Error(`Apollo ${label} failed (HTTP ${res.status})`);
   }
