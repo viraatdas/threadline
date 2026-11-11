@@ -13,6 +13,8 @@ import type { WebsiteSnapshot } from "@/lib/sources/website";
 const RESEARCH_MODEL = process.env.AI_RESEARCH_MODEL ?? "anthropic/claude-haiku-5.5";
 const DRAFT_MODEL = process.env.AI_DRAFT_MODEL ?? "anthropic/claude-sonnet-5.5";
 
+export const EMAIL_SUBJECT_GUIDANCE = "Subject: 3–8 words, a concrete technical topic or practical question tied to this recipient's actual project and the email body. Prefer the project name plus the relevant workflow (Mac builds, agent testing, or simulators); preserve names and technical capitalization such as iOS, macOS, CI, and Xcode. Make the subject understandable on its own. Avoid generic 'quick question', vague 'thoughts?', sales slogans, credit or price bait, invented pain, and fake Re:/Fwd: prefixes. Do not cram in the full pitch or force every subject into the same template.";
+
 function model(id: string): LanguageModel {
   const apiKey = process.env.OPENROUTER_API_KEY;
   return apiKey ? createOpenRouter({ apiKey, appName: "Offstage Outbound" }).chat(id) : id;
@@ -154,7 +156,7 @@ export async function draftStep(input: {
   const firstEmail = !input.history.some((m) => m.channel === "email" && m.direction === "out");
   const rules: Record<CampaignStep["channel"], string> = {
     email: firstEmail
-      ? "A first cold email. Subject: 2–6 words, lower case, no clickbait. Body: under 90 words, 3 short paragraphs max, plain text, no greeting fluff, no 'I hope this finds you well', no signature (it is appended automatically). Open with the specific evidence, one sentence on what the product does for them, end with one low-friction question."
+      ? `A first cold email. ${EMAIL_SUBJECT_GUIDANCE} Body: under 90 words, 3 short paragraphs max, plain text, no greeting fluff, no 'I hope this finds you well', no signature (it is appended automatically). Open with the specific evidence, one sentence on what the product does for them, end with one low-friction question.`
       : "A follow-up email in the same thread. Leave subject empty. Body: under 50 words, adds one new concrete detail, no 'just bumping this', no signature.",
     linkedin_invite: `A LinkedIn connection note. Leave subject empty. Body: about ${Math.round(input.settings.inviteNoteLimit * 0.8)} characters, never more than ${input.settings.inviteNoteLimit} including spaces; two short sentences at most. Friendly, specific, no hard pitch, no links.`,
     linkedin_message: "A LinkedIn message to someone now connected. Leave subject empty. Body: under 60 words, conversational, one question, at most one link.",
