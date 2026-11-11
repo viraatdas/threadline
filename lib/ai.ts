@@ -169,6 +169,18 @@ export async function draftStep(input: {
     .join("\n");
   const company = input.company;
   const crm = input.crm;
+  // Distilled from the owner's recent sent outreach; keep recipient details
+  // and old offers out of reusable drafting instructions.
+  const offstageStyle = input.product.name.trim().toLowerCase() === "offstage"
+    ? [
+        "Match the owner's recent Offstage outreach: casual, technically concrete, and written founder to builder.",
+        "For email, start with 'Hey <first name>,' on its own line. Use short paragraphs: one specific observation about their actual work, a brief explanation of how Offstage fits that workflow, then one practical question.",
+        "Describe real macOS sandboxes for agents or CI, with GUI/API access or build and simulator tooling only when relevant. Pick the useful details; do not list every feature.",
+        "Ask how they run builds or tests today, whether Macs would help, or whether they would try one small build. Choose one ask, not a checklist. Do not assume they have a problem or pretend to know them.",
+        "When an enterprise trial is relevant, mention the current enterprise credit offer in the product pitch. Do not lead every email with pricing, stack trial offers, or carry offers from another prospect into this one. Current product information takes precedence over historical messages; never reuse an older price or compute-hour conversion.",
+        "For LinkedIn and X, keep the same specific, conversational voice but obey the channel's length and link rules; omit email greetings and the enterprise offer from connection notes.",
+      ].join(" ")
+    : "";
   const { object } = await generateObject({
     model: model(DRAFT_MODEL),
     schema: draftSchema,
@@ -179,6 +191,7 @@ export async function draftStep(input: {
       `Campaign "${input.campaign.name}" angle:\n${input.campaign.angle}`,
       `This is step ${input.stepIndex + 1} of ${input.campaign.steps.length} (${step.channel}). Step guidance: ${step.guidance || "none"}`,
       rules[step.channel],
+      offstageStyle,
       `Today is ${today()}. Signals are dated. Only treat a post or launch as recent if it is from the last 90 days; if it is older, say "a while back" rather than implying it just happened, and never cite anything older than a year (open with what they are building now instead). The same goes for the hook.`,
       "Signals of kind web were found on the open web for this message, each with its source; prefer the freshest specific one as the opener.",
       "Signals of kind linkedin are LinkedIn posts; the detail says who posted. Mention one only if this person wrote or reposted it, in a few words, without quoting it back.",
