@@ -25,7 +25,7 @@ export async function countTodayDrafts() {
 export async function loadToday() {
   const database = getDatabase();
   const now = new Date();
-  const queue = await database
+  const todayRows = () => database
     .select({
       message: messages,
       person: {
@@ -46,7 +46,8 @@ export async function loadToday() {
     .innerJoin(people, eq(people.id, messages.personId))
     .leftJoin(companies, eq(companies.id, people.companyId))
     .leftJoin(campaigns, eq(campaigns.id, messages.campaignId))
-    .leftJoin(projects, eq(projects.id, campaigns.projectId))
+    .leftJoin(projects, eq(projects.id, campaigns.projectId));
+  const queue = await todayRows()
     .where(
       and(
         eq(messages.direction, "out"),
@@ -57,6 +58,11 @@ export async function loadToday() {
       ),
     )
     .orderBy(asc(messages.dueAt), asc(messages.createdAt))
+    .limit(100);
+
+  const recent = await todayRows()
+    .where(and(eq(messages.direction, "out"), inArray(messages.status, ["sent", "skipped"]), gte(messages.updatedAt, new Date(now.getTime() - 7 * DAY))))
+    .orderBy(desc(messages.updatedAt))
     .limit(100);
 
   // People whose last word is theirs, latest message each: the owner owes an
@@ -106,6 +112,7 @@ export async function loadToday() {
   const [projectCount] = await database.select({ value: count() }).from(projects);
   return {
     queue: queue.map((row) => ({ ...row, project: (projectCount?.value ?? 0) > 1 && row.project?.id ? row.project : null })),
+    recent: recent.map((row) => ({ ...row, project: (projectCount?.value ?? 0) > 1 && row.project?.id ? row.project : null })),
     replies,
     stats: {
       sentWeek: stats?.sentWeek ?? 0,

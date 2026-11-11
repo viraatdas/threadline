@@ -523,6 +523,15 @@ describe("X", () => {
     const [after] = await draftsFor(pat.id);
     expect(after).toMatchObject({ status: "sent", body: "edited dm" });
     expect(await person("Pat Ships")).toMatchObject({ nextStep: 1, stage: "active" });
+    const today = await queries.loadToday();
+    expect(today.queue.map((row) => row.message.id)).not.toContain(dm!.id);
+    expect(today.recent.find((row) => row.message.id === dm!.id)).toMatchObject({
+      person: { id: pat.id, name: "Pat Ships" },
+      message: { status: "sent", channel: "x_dm", body: "edited dm" },
+    });
+    // History is loaded from the database, so opening another tab or reloading
+    // doesn't lose the person or the edited text.
+    expect((await queries.loadToday()).recent.map((row) => row.message.id)).toContain(dm!.id);
   });
 });
 
@@ -680,7 +689,8 @@ describe("already in touch", () => {
       linkedinConversations: [{ name: "Lee Linked", when: "Oct 20" }],
     });
     harness.inbox = { conversations: [] };
-    await engine.refresh();
+    const result = await engine.refresh();
+    expect(result.problems).toContain("LinkedIn: LinkedIn inbox read returned no usable conversations. Check the browser's sign-in and Messaging view in Settings.");
     const state = await loadRuntimeState();
     expect(state.linkedinInboxRun).toBeNull();
     expect(state.linkedinConversations).toEqual([{ name: "Lee Linked", when: "Oct 20" }]);

@@ -40,8 +40,12 @@ describe("apollo", () => {
   });
 
   it("looks up by Apollo id when it has one, and returns the full name", async () => {
-    const fetch = fakeFetch((_url, init) => {
-      expect(JSON.parse(String(init?.body))).toEqual({ id: "5f1b2c3d4e5f60718293a4b5", reveal_personal_emails: false });
+    const fetch = fakeFetch((url, init) => {
+      const request = new URL(url.toString());
+      expect(request.pathname).toBe("/api/v1/people/match");
+      expect(Object.fromEntries(request.searchParams)).toEqual({ id: "5f1b2c3d4e5f60718293a4b5", reveal_personal_emails: "false" });
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBeUndefined();
       return json({
         person: { first_name: "Bob", last_name: "Builder", email: "bob@acme.io", email_status: "verified", linkedin_url: "https://www.linkedin.com/in/bob" },
       });
@@ -51,6 +55,20 @@ describe("apollo", () => {
       name: "Bob Builder",
       linkedinUrl: "https://www.linkedin.com/in/bob",
     });
+  });
+
+  it("encodes name, domain and LinkedIn enrichment parameters in the query", async () => {
+    const fetch = fakeFetch((url, init) => {
+      expect(Object.fromEntries(new URL(url.toString()).searchParams)).toEqual({
+        name: "Ada Lovelace",
+        domain: "acme.io",
+        linkedin_url: "https://www.linkedin.com/in/ada?x=1&y=2",
+        reveal_personal_emails: "false",
+      });
+      expect(init?.body).toBeUndefined();
+      return json({ person: null });
+    });
+    await expect(apolloRevealEmail({ apiKey: "k", name: "Ada Lovelace", domain: "https://www.acme.io", linkedinUrl: "https://www.linkedin.com/in/ada?x=1&y=2", fetch })).resolves.toBeUndefined();
   });
 
   it("reads size and funding for a company, keeping only what's real", async () => {

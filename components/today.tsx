@@ -1,12 +1,12 @@
 "use client";
 
-import { AtSign, ExternalLink, UserRound, Mail, RefreshCw, RotateCcw, Send, SkipForward } from "lucide-react";
+import { AtSign, Copy, ExternalLink, UserRound, Mail, RefreshCw, RotateCcw, Send, SkipForward } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { includeAnywayAction, redraftAction, refreshAction, sendAction, skipAction, updatePersonAction } from "@/app/(app)/actions";
-import { Button, Empty, Input, Section, Status, Textarea, relativeTime } from "@/components/ui";
+import { Button, Empty, Input, Section, Status, TabNav, Textarea, relativeTime } from "@/components/ui";
 import {
   CHANNEL_LABELS,
   describeInTouch,
@@ -20,7 +20,7 @@ import {
 } from "@/lib/domain";
 import type { TodayData } from "@/lib/queries";
 
-export function Today({ data }: { data: TodayData }) {
+export function Today({ data, tab = "ready" }: { data: TodayData; tab?: "ready" | "recent" }) {
   const [refreshing, startRefresh] = useTransition();
   const drafts = data.queue.filter((row) => row.message.status === "draft");
   const failed = data.queue.filter((row) => row.message.status === "failed");
@@ -86,6 +86,22 @@ export function Today({ data }: { data: TodayData }) {
         </Section>
       ) : null}
 
+      <div className="mt-6 border-b border-line">
+        <TabNav label="Today's messages" items={[
+          { href: "/", label: "Ready to send", count: drafts.length + failed.length, active: tab === "ready" },
+          { href: "/?tab=recent", label: "Recently handled", count: data.recent.length, active: tab === "recent" },
+        ]} />
+      </div>
+
+      {tab === "recent" ? (
+        <Section title="Recently handled" description="The latest 100 sent, opened in X, or skipped messages from the past 7 days. Copy a message or reopen X whenever you need it.">
+          {data.recent.length ? (
+            <div className="space-y-4">
+              {data.recent.map((row) => <HandledCard key={row.message.id} row={row} />)}
+            </div>
+          ) : <Empty>Messages you send, open in X, or skip will appear here.</Empty>}
+        </Section>
+      ) : <>
       <Section
         title={`Ready to send (${drafts.length + failed.length})`}
         description="Every message waits for you. Edit anything, then send. Follow-ups appear here when they come due, and stop if they reply."
@@ -119,11 +135,48 @@ export function Today({ data }: { data: TodayData }) {
           </ul>
         </Section>
       ) : null}
+      </>}
     </div>
   );
 }
 
 type Row = TodayData["queue"][number];
+
+function HandledCard({ row }: { row: Row }) {
+  const { message, person, company, project } = row;
+  const isX = message.channel === "x_dm";
+  const destination = isX ? xDestination(person, message.body) : null;
+  const label = message.status === "skipped" ? "Skipped" : isX ? "Opened in X" : "Sent";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.body);
+      toast.success(`Copied message for ${person.name}`);
+    } catch {
+      toast.error("Couldn't copy. Select and copy the message below.");
+    }
+  };
+  return (
+    <article className="rounded-[10px] border border-line bg-white">
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
+        <div>
+          <Link href={`/pipeline/${person.id}`} className="text-[14px] font-medium hover:underline">{person.name}</Link>
+          <p className="mt-0.5 text-[12px] text-ink-muted">{[company?.name, project?.name, CHANNEL_LABELS[message.channel]].filter(Boolean).join(" · ")}</p>
+        </div>
+        <span className="text-[12px] text-ink-muted">{label} · {relativeTime(message.updatedAt)}</span>
+      </header>
+      <div className="px-4 py-3">
+        {message.subject ? <p className="mb-2 text-[13px] font-medium">{message.subject}</p> : null}
+        <p className="whitespace-pre-wrap break-words text-[13px] leading-6">{message.body}</p>
+        {isX && message.status !== "skipped" ? <p className="mt-3 text-[12px] text-ink-faint">Send this message inside X if you haven&apos;t already.</p> : null}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button variant="ghost" size="sm" onClick={copy}><Copy className="size-3.5" aria-hidden="true" />Copy message</Button>
+          {destination ? <a href={destination} target="_blank" rel="noopener noreferrer" className="text-[13px] font-medium text-accent-strong hover:underline">Reopen X</a> : null}
+          <Link href={`/pipeline/${person.id}`} className="text-[13px] text-ink-muted hover:underline">View conversation</Link>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 // X has no DM API we use: Today opens the compose screen with the text
 // prefilled (or the profile, when we lack their numeric id) and the owner

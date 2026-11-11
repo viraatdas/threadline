@@ -129,15 +129,17 @@ export async function apolloRevealEmail(options: {
   if (!name && !options.apolloId) return undefined;
   const domain = normalizeDomain(options.domain);
   const linkedinUrl = httpUrl(options.linkedinUrl);
-  const data = await post(
-    "/people/match",
+  // Enrichment takes query parameters, unlike the search endpoint's JSON body.
+  const params = new URLSearchParams({
+    ...(options.apolloId
+      ? { id: options.apolloId }
+      : { ...(name ? { name } : {}), ...(domain ? { domain } : {}), ...(linkedinUrl ? { linkedin_url: linkedinUrl } : {}) }),
+    reveal_personal_emails: "false",
+  });
+  const data = await request(
+    `${BASE}/people/match?${params}`,
+    { method: "POST" },
     options.apiKey,
-    {
-      ...(options.apolloId
-        ? { id: options.apolloId }
-        : { name, ...(domain ? { domain } : {}), ...(linkedinUrl ? { linkedin_url: linkedinUrl } : {}) }),
-      reveal_personal_emails: false,
-    },
     options.fetch ?? fetch,
     "people match",
   );

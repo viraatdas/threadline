@@ -1681,7 +1681,7 @@ async function checkLinkedinReplies(waitMs: number): Promise<number> {
   const database = getDatabase();
   const state = await loadRuntimeState();
   const now = new Date();
-  const age = (iso: string | undefined) => (iso ? now.getTime() - Date.parse(iso) : Infinity);
+  const age = (iso: string | undefined) => (iso && Number.isFinite(Date.parse(iso)) ? now.getTime() - Date.parse(iso) : Infinity);
 
   let runId = state.linkedinInboxRun;
   if (!runId) {
@@ -1717,6 +1717,9 @@ async function checkLinkedinReplies(waitMs: number): Promise<number> {
   });
   if (run.status === "failed") {
     throw new Error(run.message);
+  }
+  if (!conversations.length) {
+    throw new Error("LinkedIn inbox read returned no usable conversations. Check the browser's sign-in and Messaging view in Settings.");
   }
 
   const contacted = await database
@@ -2021,7 +2024,9 @@ async function checkHealth(): Promise<string[]> {
     problems.push(`${stuck.value} LinkedIn ${stuck.value === 1 ? "action has" : "actions have"} been queued for over 3 hours.`);
   }
   const { linkedinConversationsAt } = await loadRuntimeState();
-  if (config && linkedinConversationsAt && Date.now() - Date.parse(linkedinConversationsAt) > 2 * DAY) {
+  if (config && (!linkedinConversationsAt || !Number.isFinite(Date.parse(linkedinConversationsAt)))) {
+    problems.push("The LinkedIn inbox hasn't been read successfully yet, so LinkedIn replies and conversations may be missed.");
+  } else if (config && linkedinConversationsAt && Date.now() - Date.parse(linkedinConversationsAt) > 2 * DAY) {
     problems.push("The LinkedIn inbox hasn't been read in over 2 days, so LinkedIn replies and conversations may be missed.");
   }
   return problems;
