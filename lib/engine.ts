@@ -1334,6 +1334,54 @@ export type SendOutcome =
   | { status: "skipped"; detail: string }
   | { status: "failed"; detail: string };
 
+async function emailDetails(
+  message: Pick<Message, "personId" | "campaignId" | "subject" | "body" | "metadata">,
+  person: Pick<Person, "name" | "email">,
+  settings: Awaited<ReturnType<typeof loadSettings>>,
+) {
+  const reply = readReplyTarget(message.metadata);
+  const thread = reply ? [] : await previousEmails(message.personId, message.campaignId);
+  const first = thread[0];
+  const last = thread.at(-1);
+  const re = (value: string) => (value.toLowerCase().startsWith("re:") ? value : `Re: ${value}`);
+  const subject = reply
+    ? re(reply.subject?.trim() || (await campaignProduct(message.campaignId)).name)
+    : first?.subject
+      ? re(first.subject)
+      : message.subject?.trim() || `${(await campaignProduct(message.campaignId)).name} for ${person.name.split(/\s+/)[0]}`;
+  return {
+    fromName: settings.senderName,
+    to: person.email!,
+    toName: person.name,
+    subject,
+    body: settings.signature.trim() ? `${message.body.trim()}\n\n${settings.signature.trim()}` : message.body.trim(),
+    threadId: reply ? reply.threadId : (last?.threadId ?? undefined),
+    inReplyTo: reply ? reply.inReplyTo : typeof last?.metadata.rfcMessageId === "string" ? last.metadata.rfcMessageId : undefined,
+  };
+}
+
+// Previewing is read-only: no message is claimed or created until confirmation.
+export async function previewEmail(input: { messageId: string; body: string; subject?: string | null | undefined } | { personId: string; body: string }) {
+  const settings = await loadSettings();
+  let details;
+  if ("messageId" in input) {
+    const [row] = await getDatabase().select({ message: messages, person: people }).from(messages)
+      .innerJoin(people, eq(people.id, messages.personId)).where(eq(messages.id, input.messageId)).limit(1);
+    if (!row || row.message.channel !== "email" || row.message.direction !== "out" || !["draft", "failed"].includes(row.message.status)) {
+      throw new Error("Unsent email not found.");
+    }
+    if (!row.person.email || row.person.emailStatus === "bounced") throw new Error("No usable email address.");
+    details = await emailDetails({ ...row.message, body: input.body, ...(input.subject !== undefined ? { subject: input.subject } : {}) }, row.person, settings);
+  } else {
+    const data = await loadConversation(input.personId);
+    if (!data || data.person.stage === "closed" || !data.channels.includes("email")) throw new Error("No email conversation to reply to.");
+    details = await emailDetails({ personId: input.personId, campaignId: null, subject: null, body: input.body, metadata: { reply: data.emailTarget ?? {} } }, data.person, settings);
+  }
+  return { to: details.to, name: details.toName, senderName: details.fromName, subject: details.subject, body: details.body };
+}
+
+export type EmailPreview = Awaited<ReturnType<typeof previewEmail>>;
+
 // The only path that talks to the outside world, and only ever for one draft
 // the owner explicitly approved.
 export async function sendMessage(
@@ -1413,29 +1461,12 @@ export async function sendMessage(
       if (!person.email || person.emailStatus === "bounced") return fail("No usable email address.");
       const gmail = await GmailClient.load();
       if (!gmail) return fail("Connect Gmail in Settings first.");
-      const thread = reply ? [] : await previousEmails(person.id, message.campaignId);
-      const first = thread[0];
-      const last = thread.at(-1);
-      const re = (value: string) => (value.toLowerCase().startsWith("re:") ? value : `Re: ${value}`);
-      const subject = reply
-        ? re(reply.subject?.trim() || `${(await campaignProduct(message.campaignId)).name}`)
-        : first?.subject
-          ? re(first.subject)
-          : message.subject?.trim() || `${(await campaignProduct(message.campaignId)).name} for ${person.name.split(/\s+/)[0]}`;
-      const body = settings.signature.trim() ? `${message.body.trim()}\n\n${settings.signature.trim()}` : message.body.trim();
-      const sent = await gmail.send({
-        fromName: settings.senderName,
-        to: person.email,
-        toName: person.name,
-        subject,
-        body,
-        threadId: reply ? reply.threadId : (last?.threadId ?? undefined),
-        inReplyTo: reply ? reply.inReplyTo : typeof last?.metadata.rfcMessageId === "string" ? last.metadata.rfcMessageId : undefined,
-      });
+      const details = await emailDetails(message, person, settings);
+      const sent = await gmail.send(details);
       await markSent(message, person, campaign, {
         externalId: sent.id,
         threadId: sent.threadId,
-        subject,
+        subject: details.subject,
         metadata: sent.rfcMessageId ? { rfcMessageId: sent.rfcMessageId } : {},
       });
       return { status: "sent" };

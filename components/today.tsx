@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { includeAnywayAction, redraftAction, refreshAction, sendAction, skipAction, updatePersonAction } from "@/app/(app)/actions";
+import { includeAnywayAction, previewEmailAction, redraftAction, refreshAction, sendAction, skipAction, updatePersonAction } from "@/app/(app)/actions";
+import { EmailPreviewDialog } from "@/components/email-preview";
+import type { EmailPreview } from "@/lib/engine";
 import { Button, Empty, Input, Section, Status, TabNav, Textarea, relativeTime } from "@/components/ui";
 import {
   CHANNEL_LABELS,
@@ -195,6 +197,7 @@ function DraftCard({ row }: { row: Row }) {
   const [sources, setSources] = useState(() => readSources(message.metadata));
   const [pending, startTransition] = useTransition();
   const [gone, setGone] = useState(false);
+  const [preview, setPreview] = useState<EmailPreview | null>(null);
   const isEmail = message.channel === "email";
   const isX = message.channel === "x_dm";
   const isLinkedin = (LINKEDIN_CHANNELS as readonly string[]).includes(message.channel);
@@ -237,6 +240,12 @@ function DraftCard({ row }: { row: Row }) {
       if (!result.ok) return void toast.error(result.error);
       setGone(true);
     });
+
+  const reviewEmail = () => startTransition(async () => {
+    const result = await previewEmailAction({ messageId: message.id, body, ...(firstEmail ? { subject } : {}) });
+    if (!result.ok) return void toast.error(result.error);
+    setPreview(result.data);
+  });
 
   const include = () =>
     startTransition(async () => {
@@ -346,11 +355,12 @@ function DraftCard({ row }: { row: Row }) {
           <RotateCcw className="size-3.5" aria-hidden="true" />
           Rewrite
         </Button>
-        <Button variant="primary" size="sm" onClick={send} disabled={pending || !body.trim()}>
+        <Button variant="primary" size="sm" onClick={isEmail ? reviewEmail : send} disabled={pending || !body.trim()}>
           <Send className="size-3.5" aria-hidden="true" />
-          {pending ? "Working…" : isX ? "Open in X" : message.status === "failed" ? "Retry send" : "Send"}
+          {pending ? "Working…" : isEmail ? "Preview email" : isX ? "Open in X" : message.status === "failed" ? "Retry send" : "Send"}
         </Button>
       </footer>
+      {preview ? <EmailPreviewDialog preview={preview} onClose={() => setPreview(null)} onConfirm={() => { setPreview(null); send(); }} /> : null}
     </article>
   );
 }

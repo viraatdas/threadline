@@ -19,6 +19,7 @@ import {
   findPeopleForCompany,
   launchCampaign,
   previewSequence,
+  previewEmail,
   redraft,
   refresh,
   researchCompanyById,
@@ -358,6 +359,13 @@ export async function enrollCompaniesAction(companyIds: string[], campaignId: st
       uuid.parse(campaignId),
     );
   }, ["/", ...COMPANY_PATHS, "/campaigns", "/people"]));
+}
+
+export async function previewEmailAction(input: { messageId: string; body: string; subject?: string | null } | { personId: string; body: string }) {
+  return run(() => previewEmail(z.union([
+    z.object({ messageId: uuid, body: z.string().trim().min(1).max(5000), subject: z.string().trim().max(200).nullable().optional() }),
+    z.object({ personId: uuid, body: z.string().trim().min(1).max(5000) }),
+  ]).parse(input)));
 }
 
 export async function sendAction(

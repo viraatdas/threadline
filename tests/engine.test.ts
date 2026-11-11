@@ -341,12 +341,17 @@ describe("sequence", () => {
   it("sends an approved email once, with the owner's edits and signature", async () => {
     const ada = await person("Ada Founder");
     const [draft] = await draftsFor(ada.id);
+    const preview = await engine.previewEmail({ messageId: draft!.id, subject: "quick q", body: "Edited body" });
+    expect(preview).toMatchObject({ to: "ada@acme.dev", name: "Ada Founder", subject: "quick q", body: expect.stringContaining("Edited body\n\nViraat") });
+    expect(harness.sent).toHaveLength(0);
+    expect((await draftsFor(ada.id))[0]).toMatchObject({ status: "draft", body: draft!.body });
     const outcome = await engine.sendMessage(draft!.id, { subject: "quick q", body: "Edited body" });
     expect(outcome).toEqual({ status: "sent" });
     expect(await engine.sendMessage(draft!.id)).toMatchObject({ status: "skipped" });
     expect(harness.sent).toHaveLength(1);
     expect(harness.sent[0]).toMatchObject({ to: "ada@acme.dev", subject: "quick q" });
     expect(String(harness.sent[0]!.body)).toContain("Edited body\n\nViraat");
+    expect(harness.sent[0]).toMatchObject({ subject: preview.subject, body: preview.body, to: preview.to });
 
     const after = await person("Ada Founder");
     expect(after.nextStep).toBe(1);
@@ -364,6 +369,7 @@ describe("sequence", () => {
       [1, "skipped"],
       [2, "draft"],
     ]);
+    expect(await engine.previewEmail({ messageId: drafts[2]!.id, body: drafts[2]!.body })).toMatchObject({ subject: "Re: quick q" });
     await engine.sendMessage(drafts[2]!.id);
     expect(harness.sent[1]).toMatchObject({
       subject: "Re: quick q",
@@ -1421,6 +1427,11 @@ describe("conversations", () => {
     expect(await engine.suggestReply(cleo.id, "email")).toBe("Happy to show you. Does Tuesday work?");
 
     const sentBefore = harness.sent.length;
+    const messagesBefore = (await db.select().from(schema.messages).where(eq(schema.messages.personId, cleo.id))).length;
+    const preview = await engine.previewEmail({ personId: cleo.id, body: "Per second, $0.78/hr. Want a quick call?" });
+    expect(preview).toMatchObject({ to: email, subject: "Re: mac ci at talk" });
+    expect(harness.sent).toHaveLength(sentBefore);
+    expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, cleo.id))).toHaveLength(messagesBefore);
     const { outcome } = await engine.sendReply(cleo.id, { channel: "email", body: "Per second, $0.78/hr. Want a quick call?" });
     expect(outcome).toEqual({ status: "sent" });
     expect(harness.sent.slice(sentBefore)).toEqual([

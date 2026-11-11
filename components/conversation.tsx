@@ -6,10 +6,11 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { sendReplyAction, suggestReplyAction, updatePersonAction } from "@/app/(app)/actions";
+import { previewEmailAction, sendReplyAction, suggestReplyAction, updatePersonAction } from "@/app/(app)/actions";
+import { EmailPreviewDialog } from "@/components/email-preview";
 import { Button, Select, Status, Textarea, cn, relativeTime } from "@/components/ui";
 import { CHANNEL_LABELS, REPLY_INTENT_LABELS, type Channel, type ReplyIntent } from "@/lib/domain";
-import type { ConversationData } from "@/lib/engine";
+import type { ConversationData, EmailPreview } from "@/lib/engine";
 
 const intentLabel = (intent: string | null | undefined) =>
   intent && intent in REPLY_INTENT_LABELS && intent !== "other" ? REPLY_INTENT_LABELS[intent as ReplyIntent] : null;
@@ -148,6 +149,7 @@ function Composer({ data }: { data: ConversationData }) {
   const { person } = data;
   const [channel, setChannel] = useState<Channel>(data.replyChannel ?? data.channels[0]!);
   const [body, setBody] = useState("");
+  const [preview, setPreview] = useState<EmailPreview | null>(null);
   const [pending, startTransition] = useTransition();
   const suggest = () =>
     startTransition(async () => {
@@ -175,6 +177,11 @@ function Composer({ data }: { data: ConversationData }) {
       router.refresh();
     });
   };
+  const reviewEmail = () => startTransition(async () => {
+    const result = await previewEmailAction({ personId: person.id, body });
+    if (!result.ok) return void toast.error(result.error);
+    setPreview(result.data);
+  });
   return (
     <section className="mt-6 max-w-3xl rounded-[10px] border border-line bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2">
@@ -212,11 +219,12 @@ function Composer({ data }: { data: ConversationData }) {
         </p>
       </div>
       <div className="flex justify-end border-t border-line px-4 py-3">
-        <Button size="sm" variant="primary" disabled={pending || !body.trim()} onClick={send}>
+        <Button size="sm" variant="primary" disabled={pending || !body.trim()} onClick={channel === "email" ? reviewEmail : send}>
           <Send className="size-3.5" aria-hidden="true" />
-          {pending ? "Working…" : channel === "x_dm" ? "Open in X" : "Send"}
+          {pending ? "Working…" : channel === "email" ? "Preview email" : channel === "x_dm" ? "Open in X" : "Send"}
         </Button>
       </div>
+      {preview ? <EmailPreviewDialog preview={preview} onClose={() => setPreview(null)} onConfirm={() => { setPreview(null); send(); }} /> : null}
     </section>
   );
 }
