@@ -1428,11 +1428,11 @@ describe("conversations", () => {
 
     const sentBefore = harness.sent.length;
     const messagesBefore = (await db.select().from(schema.messages).where(eq(schema.messages.personId, cleo.id))).length;
-    const preview = await engine.previewEmail({ personId: cleo.id, body: "Per second, $0.78/hr. Want a quick call?" });
+    const preview = await engine.previewEmail({ personId: cleo.id, body: "Per second, $1.10/hr. Want a quick call?" });
     expect(preview).toMatchObject({ to: email, subject: "Re: mac ci at talk" });
     expect(harness.sent).toHaveLength(sentBefore);
     expect(await db.select().from(schema.messages).where(eq(schema.messages.personId, cleo.id))).toHaveLength(messagesBefore);
-    const { outcome } = await engine.sendReply(cleo.id, { channel: "email", body: "Per second, $0.78/hr. Want a quick call?" });
+    const { outcome } = await engine.sendReply(cleo.id, { channel: "email", body: "Per second, $1.10/hr. Want a quick call?" });
     expect(outcome).toEqual({ status: "sent" });
     expect(harness.sent.slice(sentBefore)).toEqual([
       expect.objectContaining({ to: email, threadId, inReplyTo: "<theirs@talk.dev>", subject: "Re: mac ci at talk" }),

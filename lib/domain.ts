@@ -59,7 +59,8 @@ export const DEFAULT_PROJECT: Product = {
     "Offstage gives agents and CI their own Mac: real macOS sandboxes (Mac Studio M5 Max, 128 GB, macOS 27, Xcode 27.2) behind a small API and SDK.",
     "Agents get a Mac from one setup prompt in Claude Code, Codex, or Cursor; they can run xcodebuild, swift test, simctl, drive desktop apps, and take screenshots.",
     "For CI, change `runs-on` to `offstage-macos` in GitHub Actions; every job gets a fresh Mac that is wiped afterwards.",
-    "$0.78/hour billed per second, no seats or minimums, queue time is free, $5 free credit with no card.",
+    "$1.10/hour billed per second, no seats or minimums, queue time is free, $5 free credit with no card.",
+    "Enterprise offer: 1,000 credits.",
   ].join("\n"),
   icp: [
     "Teams shipping iOS/macOS apps who run CI on GitHub-hosted macOS runners (slow, 10x minute multiplier) or babysit their own Mac minis.",
@@ -81,7 +82,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export const DEFAULT_CAMPAIGN = {
   name: "Mac CI pain",
   angle:
-    "They run iOS/macOS builds on GitHub-hosted macOS runners or their own Macs. Offstage is a drop-in `runs-on: offstage-macos` with a fresh M5 Max per job at $0.78/hr. Lead with the specific evidence we found (their workflow, their app, their launch).",
+    "They run iOS/macOS builds on GitHub-hosted macOS runners or their own Macs. Offstage is a drop-in `runs-on: offstage-macos` with a fresh M5 Max per job at $1.10/hr. Lead with the specific evidence we found (their workflow, their app, their launch).",
   steps: [
     { channel: "email", waitDays: 0, guidance: "Short first touch. Name the evidence, one sentence on Offstage, one low-friction ask." },
     { channel: "linkedin_invite", waitDays: 1, guidance: "Connection note, no pitch beyond one line. Under the note limit." },
@@ -96,7 +97,7 @@ export const DEFAULT_CAMPAIGN = {
 export const X_CAMPAIGN = {
   name: "Saw your post on X",
   angle:
-    "They posted about Mac build pain, Mac minis for agents, or macOS CI. Reply to what they actually said, as a fellow builder. Offstage gives them a fresh M5 Max per job or agent session, pay per second at $0.78/hr, `runs-on: offstage-macos` for CI.",
+    "They posted about Mac build pain, Mac minis for agents, or macOS CI. Reply to what they actually said, as a fellow builder. Offstage gives them a fresh M5 Max per job or agent session, pay per second at $1.10/hr, `runs-on: offstage-macos` for CI.",
   steps: [
     { channel: "x_dm", waitDays: 0, guidance: "Reference their post in a few words. One line on Offstage. Ask if it would help." },
     { channel: "email", waitDays: 3, guidance: "Only if we have their email. Two sentences: the post, the offer." },
@@ -108,7 +109,7 @@ export const X_CAMPAIGN = {
 export const AGENT_CAMPAIGN = {
   name: "Agents that need a Mac",
   angle:
-    "They build AI agents that write, build or test Apple-platform software, or computer-use agents that need a real desktop. Offstage gives every agent session its own fresh Mac (M5 Max, Xcode 27.2) from one setup prompt in Claude Code, Codex or Cursor, at $0.78/hr per second. Lead with what their agent does.",
+    "They build AI agents that write, build or test Apple-platform software, or computer-use agents that need a real desktop. Offstage gives every agent session its own fresh Mac (M5 Max, Xcode 27.2) from one setup prompt in Claude Code, Codex or Cursor, at $1.10/hr per second. Lead with what their agent does.",
   steps: [
     { channel: "email", waitDays: 0, guidance: "Name what their agent does and where a real Mac fits. One sentence on Offstage, one question." },
     { channel: "linkedin_invite", waitDays: 2, guidance: "Short note about their agent. No pitch beyond one line." },
