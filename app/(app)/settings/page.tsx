@@ -1,5 +1,6 @@
-import { SETTINGS_TABS, SettingsView, type SettingsTab } from "@/components/settings";
+import { SettingsView } from "@/components/settings";
 import { loadSettingsData } from "@/lib/queries";
+import { SETTINGS_TABS, type SettingsTab } from "@/lib/settings-tabs";
 
 export const metadata = { title: "Settings" };
 

@@ -12,14 +12,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button, Field, Input, Status, TabNav, Textarea, cn, relativeTime } from "@/components/ui";
 import type { Settings } from "@/lib/domain";
 import type { SettingsData } from "@/lib/queries";
-
-export const SETTINGS_TABS = [
-  { key: "accounts", label: "Accounts" },
-  { key: "sources", label: "Data sources" },
-  { key: "sending", label: "Sending" },
-  { key: "limits", label: "Daily limits" },
-] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number]["key"];
+import { SETTINGS_TABS, type SettingsTab } from "@/lib/settings-tabs";
 
 type Tone = "accent" | "warning" | "danger" | "neutral";
 
