@@ -139,6 +139,7 @@ def linkedin_session() -> dict[str, Any]:
     expires = li_at.get("expires") if li_at else None
     signed_in = bool(li_at and li_at.get("value") and (expires in (None, -1) or expires > time.time()))
     status = _read_json(STATUS, {}) or {}
+    signed_in = signed_in and status.get("ok") is not False
     return {
         "signedIn": signed_in,
         "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires)) if isinstance(expires, (int, float)) and expires > 0 else None,
@@ -342,9 +343,18 @@ PREPARE = {
 }
 
 
+async def require_linkedin_page(session: BrowserSession) -> None:
+    url = urlparse(await session.get_current_page_url())
+    if any(part in url.path for part in ("/login", "/authwall", "/checkpoint", "/uas/")):
+        detail = "LinkedIn asked to sign in or verify. Sign in again from Settings."
+        _write_json(STATUS, {"verifiedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "detail": detail, "ok": False})
+        raise RuntimeError(detail)
+
+
 async def prepare_page(session: BrowserSession, url: str, script: str) -> tuple[int, dict[str, Any] | None, list[str]]:
     await session.start()
     await session.navigate_to(url)
+    await require_linkedin_page(session)
     target = await session.get_most_recently_opened_target_id()
     cdp = await session.get_or_create_cdp_session(target, focus=True)
     result = await asyncio.wait_for(
@@ -380,6 +390,10 @@ async def execute(run: dict[str, Any]) -> None:
         if read is not None:
             run.update(status="completed", output=read, steps=0)
         else:
+            if not recipe:
+                await session.start()
+                await session.navigate_to("https://www.linkedin.com/feed/")
+            await require_linkedin_page(session)
             agent = Agent(
                 task=run["task"],
                 llm=llm(),

@@ -87,6 +87,18 @@ def test_activity_recipe_opens_only_the_profiles_posts():
         page({"profile": "https://www.linkedin.com/company/acme"})
 
 
+def test_login_redirect_invalidates_an_unexpired_cookie():
+    worker._write_json(worker.STATE, {"cookies": [{"name": "li_at", "value": "v", "domain": ".linkedin.com", "expires": time.time() + 86400}]})
+    worker.STATUS.unlink(missing_ok=True)
+    assert worker.linkedin_session()["signedIn"] is True
+    with pytest.raises(RuntimeError, match="Sign in again from Settings"):
+        asyncio.run(worker.require_linkedin_page(FakeBrowser()))
+    assert worker.linkedin_session()["signedIn"] is False
+    assert "Sign in again" in worker.linkedin_session()["lastCheck"]
+    worker.STATUS.unlink(missing_ok=True)
+    worker.STATE.unlink(missing_ok=True)
+
+
 def test_parse_inputs_accepts_only_known_events():
     ok = worker.parse_inputs({"events": [{"type": "down", "x": 10, "y": 20}, {"type": "text", "text": "hi"}, {"type": "key", "key": "Enter"}, {"type": "scroll", "x": 1, "y": 1, "dy": -120}]})
     assert ok == [{"type": "down", "x": 10.0, "y": 20.0}, {"type": "text", "text": "hi"}, {"type": "key", "key": "Enter"}, {"type": "scroll", "x": 1.0, "y": 1.0, "dy": -120.0}]
