@@ -21,6 +21,7 @@ export function SettingsView({ data, tab, notice }: { data: SettingsData; tab: S
   const health: { label: string; tone: Tone; state: string; tab: SettingsTab }[] = [
     { label: "Gmail", tab: "accounts", ...(data.gmail ? (data.gmail.lastError ? { tone: "warning", state: "needs a look" } : { tone: "accent", state: "connected" }) : { tone: "danger", state: "not connected" }) },
     { label: "LinkedIn", tab: "accounts", ...linkedin },
+    { label: "X", tab: "accounts", tone: "neutral", state: "send in X" },
     { label: "Apollo", tab: "sources", ...(data.keys.apollo ? { tone: "accent", state: "on" } : { tone: "neutral", state: "off" }) },
     { label: "Exa", tab: "sources", ...(data.keys.exa ? { tone: "accent", state: "on" } : { tone: "neutral", state: "off" }) },
     { label: "GitHub", tab: "sources", ...(data.keys.github ? { tone: "accent", state: "on" } : { tone: "neutral", state: "off" }) },
@@ -32,7 +33,7 @@ export function SettingsView({ data, tab, notice }: { data: SettingsData; tab: S
         <TabNav label="Settings" items={SETTINGS_TABS.map((item) => ({ href: `/settings?tab=${item.key}`, label: item.label, active: tab === item.key }))} />
       </PageHeader>
 
-      <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-5">
+      <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-3 lg:grid-cols-6">
         {health.map((item) => (
           <Link key={item.label} href={`/settings?tab=${item.tab}`} className="group bg-white px-4 py-3 transition-colors hover:bg-surface-subtle">
             <span className="flex items-center justify-between text-[13px] font-semibold text-ink">
@@ -182,6 +183,23 @@ function Accounts({ data }: { data: SettingsData }) {
             </ol>
           </div>
         </details>
+      </Card>
+      <Card
+        title="X"
+        state={<Status tone="neutral">send in X</Status>}
+        description="Uses the X account signed in to your browser. Today opens your draft in X, where you review it and press Send."
+      >
+        <a
+          href="https://x.com/messages"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-white hover:bg-accent-strong"
+        >
+          Open X / sign in
+        </a>
+        <p className="mt-3 text-[13px] leading-5 text-ink-muted">
+          Your X login stays in your browser. Opened drafts stay in Today’s Recently handled tab. X replies aren’t checked automatically; update the person’s stage when they reply.
+        </p>
       </Card>
     </div>
   );
