@@ -1,0 +1,6 @@
+.rudder
+.rudder-workspaces
+.jj
+.vibeprint
+.pytest_cache
+browser

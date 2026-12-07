@@ -161,6 +161,7 @@ export async function draftStep(input: {
     linkedin_invite: `A LinkedIn connection note. Leave subject empty. Body: about ${Math.round(input.settings.inviteNoteLimit * 0.8)} characters, never more than ${input.settings.inviteNoteLimit} including spaces; two short sentences at most. Friendly, specific, no hard pitch, no links.`,
     linkedin_message: "A LinkedIn message to someone now connected. Leave subject empty. Body: under 60 words, conversational, one question, at most one link.",
     x_dm: "An X (Twitter) DM to someone whose post we saw (it is in the signals). Leave subject empty. Body: under 45 words, lower-key than email, refer to what they posted in a few words without quoting it back at length, one question, at most one link, no sign-off.",
+    slack: "A short Slack message or thread check-in in a shared customer Slack channel. Leave subject empty. Body: under 65 words, casual technical founder voice, refer specifically to the finding, card, or ticket already shared, ask one low-friction question (e.g. whether they want us to open a PR or help test it), at most one link, no email sign-off, no em dashes.",
   };
   const history = input.history
     .filter((m) => m.direction === "in" || m.sentAt)

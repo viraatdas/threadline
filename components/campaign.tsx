@@ -144,7 +144,8 @@ export function CampaignView({
   );
 }
 
-const reachedBy = (channel: Channel | undefined) => (channel === "email" ? "by email" : channel === "x_dm" ? "on X" : "on LinkedIn");
+const reachedBy = (channel: Channel | undefined) =>
+  channel === "email" ? "by email" : channel === "x_dm" ? "on X" : channel === "slack" ? "in Slack" : "on LinkedIn";
 
 function ShortOfPeople({ companies, searchable, channel, apollo }: { companies: number; searchable: number; channel: Channel | undefined; apollo: boolean }) {
   if (!companies) return null;

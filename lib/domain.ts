@@ -6,7 +6,7 @@ export type PersonStage = (typeof PERSON_STAGES)[number];
 export const COMPANY_STATUSES = ["new", "target", "archived"] as const;
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
 
-export const CHANNELS = ["email", "linkedin_invite", "linkedin_message", "x_dm"] as const;
+export const CHANNELS = ["email", "linkedin_invite", "linkedin_message", "x_dm", "slack"] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const LINKEDIN_CHANNELS = ["linkedin_invite", "linkedin_message"] as const satisfies Channel[];
 
@@ -15,6 +15,7 @@ export const CHANNEL_LABELS: Record<Channel, string> = {
   linkedin_invite: "LinkedIn invite",
   linkedin_message: "LinkedIn message",
   x_dm: "X DM",
+  slack: "Slack",
 };
 
 export const campaignStepSchema = z.object({
@@ -161,6 +162,13 @@ export type InTouch = z.infer<typeof inTouchSchema>;
 export function readInTouch(metadata: Record<string, unknown>): InTouch | null {
   const parsed = inTouchSchema.safeParse(metadata.inTouch);
   return parsed.success ? parsed.data : null;
+}
+
+// Optional shared Slack channel or thread link stored on people.metadata.slackUrl
+// (or on a sent message's metadata.slackUrl) for customer follow-up sequences.
+export function readSlackUrl(metadata: Record<string, unknown> | null | undefined): string | null {
+  const raw = typeof metadata?.slackUrl === "string" ? metadata.slackUrl.trim() : "";
+  return /^https:\/\/(?:[a-z0-9-]+\.)?slack\.com\/\S+$/i.test(raw) ? raw : null;
 }
 
 // The signals a draft says it refers to (the post, launch or repo it

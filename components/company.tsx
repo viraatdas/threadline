@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, ExternalLink, UserRound, Mail, Plus, Search, Sparkles } from "lucide-react";
+import { AtSign, ExternalLink, UserRound, Mail, MessageSquare, Plus, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -22,7 +22,7 @@ import {
 } from "@/app/(app)/actions";
 import { Button, Empty, Field, Input, Score, Section, Select, Status, relativeTime } from "@/components/ui";
 import type { Message } from "@/lib/db/schema";
-import { CHANNEL_LABELS, describeFunding, describeInTouch, formatMoney, readInTouch } from "@/lib/domain";
+import { CHANNEL_LABELS, describeFunding, describeInTouch, formatMoney, readInTouch, readSlackUrl } from "@/lib/domain";
 import type { CompanyData } from "@/lib/queries";
 import { STAKEHOLDER_LABELS, type Stakeholder } from "@/lib/rank";
 
@@ -373,6 +373,7 @@ function PersonRow({
   const [editing, setEditing] = useState(false);
   const [email, setEmail] = useState(person.email ?? "");
   const [linkedinUrl, setLinkedinUrl] = useState(person.linkedinUrl ?? "");
+  const [slackUrl, setSlackUrl] = useState(readSlackUrl(person.metadata) ?? "");
   const [open, setOpen] = useState(false);
 
   const act = (work: () => Promise<{ ok: true; message?: string } | { ok: false; error: string }>, success?: string) =>
@@ -424,6 +425,12 @@ function PersonRow({
               <a href={person.twitterUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
                 <AtSign className="size-3" aria-hidden="true" />
                 X
+              </a>
+            ) : null}
+            {readSlackUrl(person.metadata) ? (
+              <a href={readSlackUrl(person.metadata)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
+                <MessageSquare className="size-3" aria-hidden="true" />
+                Slack
               </a>
             ) : null}
             {inTouch ? (
@@ -491,10 +498,10 @@ function PersonRow({
       </div>
       {editing ? (
         <form
-          className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end"
+          className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto_auto] sm:items-end"
           onSubmit={(event) => {
             event.preventDefault();
-            act(() => updatePersonAction(person.id, { email, linkedinUrl }).then((r) => (r.ok ? { ok: true as const } : r)), "Saved");
+            act(() => updatePersonAction(person.id, { email, linkedinUrl, slackUrl }).then((r) => (r.ok ? { ok: true as const } : r)), "Saved");
             setEditing(false);
           }}
         >
@@ -503,6 +510,9 @@ function PersonRow({
           </Field>
           <Field label="LinkedIn URL">
             <Input value={linkedinUrl} onChange={(event) => setLinkedinUrl(event.target.value)} />
+          </Field>
+          <Field label="Slack channel / thread URL">
+            <Input value={slackUrl} onChange={(event) => setSlackUrl(event.target.value)} placeholder="https://*.slack.com/archives/..." />
           </Field>
           <Button type="submit" variant="primary" disabled={pending}>
             Save
@@ -537,7 +547,7 @@ function AddPerson({ companyId }: { companyId: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
-  const [form, setForm] = useState({ name: "", title: "", email: "", linkedinUrl: "" });
+  const [form, setForm] = useState({ name: "", title: "", email: "", linkedinUrl: "", slackUrl: "" });
   if (!open) {
     return (
       <Button size="sm" variant="ghost" className="mt-3" onClick={() => setOpen(true)}>
@@ -548,20 +558,20 @@ function AddPerson({ companyId }: { companyId: string }) {
   }
   return (
     <form
-      className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto] lg:items-end"
+      className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_1fr_auto] lg:items-end"
       onSubmit={(event) => {
         event.preventDefault();
         startTransition(async () => {
           const result = await addPersonAction(companyId, form);
           if (!result.ok) return void toast.error(result.error);
-          setForm({ name: "", title: "", email: "", linkedinUrl: "" });
+          setForm({ name: "", title: "", email: "", linkedinUrl: "", slackUrl: "" });
           setOpen(false);
           router.refresh();
         });
       }}
     >
-      {(["name", "title", "email", "linkedinUrl"] as const).map((key) => (
-        <Field key={key} label={{ name: "Name", title: "Title", email: "Email", linkedinUrl: "LinkedIn URL" }[key]}>
+      {(["name", "title", "email", "linkedinUrl", "slackUrl"] as const).map((key) => (
+        <Field key={key} label={{ name: "Name", title: "Title", email: "Email", linkedinUrl: "LinkedIn URL", slackUrl: "Slack URL" }[key]}>
           <Input
             value={form[key]}
             required={key === "name"}

@@ -173,15 +173,15 @@ export function Sidebar({ project, collapsed: initiallyCollapsed, todayCount }: 
           );
         })}
 
-        {project.projects.length > 1 ? (
+        {project.projects.length >= 1 ? (
           collapsed ? (
             <button
               type="button"
-              title="All projects"
-              aria-label="All projects"
+              title="Pulse · All projects"
+              aria-label="Pulse · All projects"
               disabled={pending}
-              onClick={() => switchTo("all", "/pipeline")}
-              className={cn("mx-auto mt-1 grid size-9 place-items-center rounded-[8px] text-ink-muted hover:bg-white hover:text-ink", project.current === null && "bg-white text-ink", focus)}
+              onClick={() => switchTo("all", "/projects")}
+              className={cn("mx-auto mt-1 grid size-9 place-items-center rounded-[8px] text-ink-muted hover:bg-white hover:text-ink", (project.current === null || pathname === "/projects") && "bg-white text-ink", focus)}
             >
               <Layers className="size-4" strokeWidth={1.8} />
             </button>
@@ -189,15 +189,15 @@ export function Sidebar({ project, collapsed: initiallyCollapsed, todayCount }: 
             <button
               type="button"
               disabled={pending}
-              onClick={() => switchTo("all", "/pipeline")}
+              onClick={() => switchTo("all", "/projects")}
               className={cn(
                 "mt-1 flex h-8 w-full items-center gap-2 rounded-[7px] pl-8 text-left text-[13px] font-medium",
-                project.current === null ? "bg-white text-ink shadow-[inset_0_0_0_1px_var(--line)]" : "text-ink-muted hover:bg-white/70 hover:text-ink",
+                project.current === null || pathname === "/projects" ? "bg-white text-ink shadow-[inset_0_0_0_1px_var(--line)]" : "text-ink-muted hover:bg-white/70 hover:text-ink",
                 focus,
               )}
             >
               <Layers className="size-4" strokeWidth={1.8} aria-hidden="true" />
-              All projects
+              Pulse · All projects
             </button>
           )
         ) : null}

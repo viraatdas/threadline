@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte,
 
 import { getDatabase } from "@/lib/db/client";
 import { campaigns, categories, companies, fits, messages, people, projects, signals, type Person } from "@/lib/db/schema";
-import { CHANNEL_LABELS, companyPipeline, readConversation, readInTouch, REPLY_INTENT_LABELS, type Channel } from "@/lib/domain";
+import { CHANNEL_LABELS, companyPipeline, readConversation, readInTouch, readSlackUrl, REPLY_INTENT_LABELS, type Channel } from "@/lib/domain";
 import { companiesShortOfPeople, fitView, loadFits, pickFit, type FitRow } from "@/lib/fits";
 import { LinkedinClient, workerConfig } from "@/lib/linkedin";
 import { learnLifts, rankInputFor, rankPerson, STAKEHOLDER_LABELS, stakeholderOf, type GroupStat, type Stakeholder } from "@/lib/rank";
@@ -131,16 +131,18 @@ export async function loadToday() {
 export type TodayData = Awaited<ReturnType<typeof loadToday>>;
 
 const ROLE_ORDER: Record<Stakeholder, number> = { decider: 0, champion: 1, user: 2, other: 3, unknown: 4 };
-const reachOf = (person: Pick<Person, "email" | "emailStatus" | "linkedinUrl" | "twitterUrl">) =>
+const reachOf = (person: Pick<Person, "email" | "emailStatus" | "linkedinUrl" | "twitterUrl" | "metadata">) =>
   person.email && person.emailStatus !== "bounced"
     ? person.emailStatus === "guessed"
       ? ("guessed" as const)
       : ("email" as const)
-    : person.linkedinUrl
-      ? ("linkedin" as const)
-      : person.twitterUrl
-        ? ("x" as const)
-        : ("none" as const);
+    : readSlackUrl(person.metadata)
+      ? ("slack" as const)
+      : person.linkedinUrl
+        ? ("linkedin" as const)
+        : person.twitterUrl
+          ? ("x" as const)
+          : ("none" as const);
 
 // A company's fits as the cross-project chips rows show.
 const fitChips = (rows: FitRow[] | undefined) =>
@@ -290,6 +292,7 @@ export async function loadProspects(filters: {
         emailStatus: person.emailStatus,
         linkedinUrl: person.linkedinUrl,
         twitterUrl: person.twitterUrl,
+        slackUrl: readSlackUrl(person.metadata),
         ...rankPerson(rankInputFor(person, row, fitView(fit)), lifts),
       }))
       .sort((a, b) => ROLE_ORDER[a.stakeholder] - ROLE_ORDER[b.stakeholder] || b.score - a.score);
@@ -314,6 +317,7 @@ export async function loadProspects(filters: {
         emailStatus: person.emailStatus,
         linkedinUrl: person.linkedinUrl,
         twitterUrl: person.twitterUrl,
+        slackUrl: person.slackUrl,
         stakeholder: person.stakeholder,
         score: person.score,
       })),
@@ -429,6 +433,7 @@ export async function loadPeople(filters: {
       emailStatus: person.emailStatus,
       linkedinUrl: person.linkedinUrl,
       twitterUrl: person.twitterUrl,
+      slackUrl: readSlackUrl(person.metadata),
       stage: person.stage,
       closedReason: person.closedReason,
       nextStep: person.nextStep,
@@ -623,6 +628,20 @@ export async function loadPipeline(projectId: string | null) {
     const next = person.stage === "active" ? steps[person.nextStep] : undefined;
     const conversation = readConversation(person.metadata);
     const owesAnswer = (person.stage === "replied" || person.stage === "meeting") && (conversation?.lastFrom ?? "them") === "them";
+    const lastAt = person.lastContactedAt ?? last?.sentAt ?? null;
+    const daysSinceLast = lastAt ? Math.floor((now.getTime() - lastAt.getTime()) / DAY) : null;
+    const dueFollowUpDraft = Boolean(onToday && (onToday.step ?? 0) >= 1);
+    const quietActive =
+      person.stage === "active" && daysSinceLast !== null && daysSinceLast >= 3 && (!next || !person.nextStepAt || person.nextStepAt <= now);
+    const quietWaitingReply = person.stage === "replied" && !owesAnswer && daysSinceLast !== null && daysSinceLast >= 3;
+    const needsFollowUp = dueFollowUpDraft || quietActive || quietWaitingReply;
+    const followUpReason = dueFollowUpDraft
+      ? "Follow-up draft ready"
+      : quietActive
+        ? `No reply · ${daysSinceLast}d`
+        : quietWaitingReply
+          ? `Waiting on them · ${daysSinceLast}d`
+          : null;
     const state: PipelineState =
       person.stage === "replied" || person.stage === "meeting"
         ? (person.stage === "replied" && owesAnswer) || onToday
@@ -667,11 +686,15 @@ export async function loadPipeline(projectId: string | null) {
                       : "Being drafted";
     return {
       person,
+      slackUrl: readSlackUrl(person.metadata),
       company: company?.id ? company : null,
       campaign: campaign?.id ? { id: campaign.id, name: campaign.name, steps: campaign.steps.length, active: campaign.active } : null,
       project: project?.id ? project : null,
       state,
       status,
+      needsFollowUp,
+      followUpReason,
+      hasDraftOnToday: Boolean(onToday),
       sent: sent.length,
       last: last ? { channel: last.channel, at: last.sentAt } : null,
       next: next && person.stage === "active" && state !== "needs-you" ? { channel: next.channel, at: person.nextStepAt } : null,
@@ -834,6 +857,212 @@ export async function loadProjects() {
 }
 
 export type ProjectRow = Awaited<ReturnType<typeof loadProjects>>[number];
+
+export interface PulseEvent {
+  id: string;
+  kind: "reply" | "draft" | "sent" | "failed";
+  projectId: string | null;
+  projectName: string;
+  personId: string;
+  personName: string;
+  companyName: string | null;
+  channel: Channel;
+  subject: string | null;
+  preview: string;
+  at: Date;
+}
+
+export async function loadProjectsPulse() {
+  await ensureDefaults();
+  const database = getDatabase();
+  const now = new Date();
+  const oneDayAgo = new Date(now.getTime() - DAY);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * DAY);
+
+  const [projectRows, allCampaigns, allPeople, recentMsgs] = await Promise.all([
+    loadProjects(),
+    database.select().from(campaigns),
+    database
+      .select({
+        id: people.id,
+        name: people.name,
+        stage: people.stage,
+        campaignId: people.campaignId,
+        nextStepAt: people.nextStepAt,
+        lastContactedAt: people.lastContactedAt,
+        repliedAt: people.repliedAt,
+        companyName: companies.name,
+      })
+      .from(people)
+      .leftJoin(companies, eq(companies.id, people.companyId)),
+    database
+      .select({
+        id: messages.id,
+        personId: messages.personId,
+        campaignId: messages.campaignId,
+        step: messages.step,
+        channel: messages.channel,
+        direction: messages.direction,
+        status: messages.status,
+        subject: messages.subject,
+        body: messages.body,
+        dueAt: messages.dueAt,
+        sentAt: messages.sentAt,
+        createdAt: messages.createdAt,
+        personName: people.name,
+        companyName: companies.name,
+      })
+      .from(messages)
+      .innerJoin(people, eq(people.id, messages.personId))
+      .leftJoin(companies, eq(companies.id, people.companyId))
+      .orderBy(desc(sql`coalesce(${messages.sentAt}, ${messages.createdAt})`))
+      .limit(500),
+  ]);
+
+  const projectNameById = new Map(projectRows.map((p) => [p.id, p.name]));
+  const campaignProject = new Map(allCampaigns.map((c) => [c.id, c.projectId]));
+
+  // Track latest message direction per person to identify unanswered replies.
+  const latestDirectionByPerson = new Map<string, "in" | "out">();
+  for (const m of recentMsgs) {
+    if (m.status === "draft" || m.status === "skipped") continue;
+    if (!latestDirectionByPerson.has(m.personId)) {
+      latestDirectionByPerson.set(m.personId, m.direction);
+    }
+  }
+
+  const perProject = projectRows.map((project) => {
+    const projCampaignIds = new Set(allCampaigns.filter((c) => c.projectId === project.id).map((c) => c.id));
+    const activeCampaigns = allCampaigns.filter((c) => c.projectId === project.id && c.active).length;
+    const totalCampaigns = projCampaignIds.size;
+
+    const projPeople = allPeople.filter((p) => p.campaignId !== null && projCampaignIds.has(p.campaignId));
+    const enrolled = projPeople.filter((p) => p.stage === "active").length;
+    const repliedPeople = projPeople.filter((p) => p.stage === "replied");
+    const unansweredReplies = repliedPeople.filter((p) => latestDirectionByPerson.get(p.id) !== "out").length;
+    const replied7d = repliedPeople.filter((p) => p.repliedAt !== null && p.repliedAt >= sevenDaysAgo).length;
+    let drafts = 0;
+    let failed = 0;
+    let sent24h = 0;
+    let sent7d = 0;
+    let lastActivityAt: Date | null = null;
+    const draftPersonIds = new Set<string>();
+    const followUpDraftPersonIds = new Set<string>();
+    const latest = (current: Date | null, next: Date | null): Date | null =>
+      next === null ? current : current === null || next > current ? next : current;
+
+    for (const p of projPeople) {
+      lastActivityAt = latest(lastActivityAt, p.lastContactedAt);
+      lastActivityAt = latest(lastActivityAt, p.repliedAt);
+    }
+
+    for (const m of recentMsgs) {
+      if (m.campaignId === null || !projCampaignIds.has(m.campaignId)) continue;
+      if (m.direction === "out" && m.status === "draft" && (m.dueAt === null || m.dueAt <= now)) {
+        drafts += 1;
+        draftPersonIds.add(m.personId);
+        if ((m.step ?? 0) >= 1) followUpDraftPersonIds.add(m.personId);
+        lastActivityAt = latest(lastActivityAt, m.createdAt);
+      } else if (m.direction === "out" && m.status === "failed") {
+        failed += 1;
+        draftPersonIds.add(m.personId);
+        lastActivityAt = latest(lastActivityAt, m.createdAt);
+      } else if (m.direction === "out" && m.status === "sent") {
+        const at = m.sentAt ?? m.createdAt;
+        if (at >= oneDayAgo) sent24h += 1;
+        if (at >= sevenDaysAgo) sent7d += 1;
+        lastActivityAt = latest(lastActivityAt, at);
+      } else if (m.direction === "in") {
+        lastActivityAt = latest(lastActivityAt, m.sentAt ?? m.createdAt);
+      }
+    }
+
+    let followUps = 0;
+    let undraftedFollowUps = 0;
+    for (const p of projPeople) {
+      const hasFollowUpDraft = followUpDraftPersonIds.has(p.id);
+      const quiet3d = Boolean(p.lastContactedAt && now.getTime() - p.lastContactedAt.getTime() >= 3 * DAY);
+      const quietActive = quiet3d && p.stage === "active" && (!p.nextStepAt || p.nextStepAt <= now);
+      const quietWaiting = quiet3d && p.stage === "replied" && latestDirectionByPerson.get(p.id) === "out";
+      if (hasFollowUpDraft || quietActive || quietWaiting) {
+        followUps += 1;
+        if (!draftPersonIds.has(p.id)) undraftedFollowUps += 1;
+      }
+    }
+
+    const needsYou = drafts + unansweredReplies + failed + undraftedFollowUps;
+    const status: "needs_you" | "active" | "quiet" =
+      needsYou > 0 ? "needs_you" : lastActivityAt !== null && lastActivityAt >= sevenDaysAgo ? "active" : "quiet";
+
+    return {
+      ...project,
+      pulse: {
+        activeCampaigns,
+        totalCampaigns,
+        enrolled,
+        drafts,
+        unansweredReplies,
+        followUps,
+        failed,
+        needsYou,
+        sent24h,
+        sent7d,
+        replied7d,
+        replyRate: project.stats.contacted > 0 ? Math.round((project.stats.replied / project.stats.contacted) * 100) : null,
+        lastActivityAt,
+        status,
+      },
+    };
+  });
+
+  const recentEvents: PulseEvent[] = [];
+  for (const m of recentMsgs) {
+    if (recentEvents.length >= 18) break;
+    if (m.status === "skipped" || m.status === "sending") continue;
+    const kind: PulseEvent["kind"] | null =
+      m.direction === "in"
+        ? "reply"
+        : m.status === "draft" && (m.dueAt === null || m.dueAt <= now)
+          ? "draft"
+          : m.status === "failed"
+            ? "failed"
+            : m.status === "sent"
+              ? "sent"
+              : null;
+    if (kind === null) continue;
+    const projectId = m.campaignId ? (campaignProject.get(m.campaignId) ?? null) : null;
+    recentEvents.push({
+      id: m.id,
+      kind,
+      projectId,
+      projectName: projectId ? (projectNameById.get(projectId) ?? "Project") : "General",
+      personId: m.personId,
+      personName: m.personName,
+      companyName: m.companyName,
+      channel: m.channel,
+      subject: m.subject,
+      preview: m.body.replace(/\s+/g, " ").trim().slice(0, 140),
+      at: m.sentAt ?? m.createdAt,
+    });
+  }
+
+  const summary = {
+    projects: perProject.length,
+    needsYou: perProject.reduce((s, p) => s + p.pulse.needsYou, 0),
+    drafts: perProject.reduce((s, p) => s + p.pulse.drafts, 0),
+    unansweredReplies: perProject.reduce((s, p) => s + p.pulse.unansweredReplies, 0),
+    followUps: perProject.reduce((s, p) => s + p.pulse.followUps, 0),
+    sent7d: perProject.reduce((s, p) => s + p.pulse.sent7d, 0),
+    replied7d: perProject.reduce((s, p) => s + p.pulse.replied7d, 0),
+    activeCampaigns: perProject.reduce((s, p) => s + p.pulse.activeCampaigns, 0),
+    companies: perProject.reduce((s, p) => s + p.stats.companies, 0),
+  };
+
+  return { projects: perProject, recentEvents, summary };
+}
+
+export type PulseData = Awaited<ReturnType<typeof loadProjectsPulse>>;
+export type PulseProjectRow = PulseData["projects"][number];
 
 export async function loadProject(id: string) {
   await ensureDefaults();

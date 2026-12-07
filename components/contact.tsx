@@ -1,6 +1,6 @@
 "use client";
 
-import { Mail } from "lucide-react";
+import { Mail, MessageSquare } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { LinkedinMark, XMark } from "@/components/brand-icons";
@@ -37,9 +37,13 @@ export function ContactLink({ href, label, icon: Icon, tone }: { href: string; l
   );
 }
 
-// Every way to reach someone, as links: email, LinkedIn, X.
-export function PersonLinks({ person }: { person: { name: string; email: string | null; emailStatus: string | null; linkedinUrl: string | null; twitterUrl: string | null } }) {
-  if (!person.email && !person.linkedinUrl && !person.twitterUrl) return <span className="text-[11px] text-ink-faint">no contact</span>;
+// Every way to reach someone, as links: email, Slack, LinkedIn, X.
+export function PersonLinks({
+  person,
+}: {
+  person: { name: string; email: string | null; emailStatus: string | null; linkedinUrl: string | null; twitterUrl: string | null; slackUrl?: string | null };
+}) {
+  if (!person.email && !person.slackUrl && !person.linkedinUrl && !person.twitterUrl) return <span className="text-[11px] text-ink-faint">no contact</span>;
   return (
     <>
       {person.email ? (
@@ -50,6 +54,7 @@ export function PersonLinks({ person }: { person: { name: string; email: string 
           {...(person.emailStatus === "guessed" ? { tone: "warning" as const } : {})}
         />
       ) : null}
+      {person.slackUrl ? <ContactLink href={person.slackUrl} label={`${person.name} in Slack`} icon={MessageSquare} /> : null}
       {person.linkedinUrl ? <ContactLink href={person.linkedinUrl} label={`${person.name} on LinkedIn`} icon={LinkedinMark} /> : null}
       {person.twitterUrl ? <ContactLink href={person.twitterUrl} label={`${person.name} on X`} icon={XMark} /> : null}
     </>

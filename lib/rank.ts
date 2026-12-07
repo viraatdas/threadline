@@ -1,5 +1,5 @@
 import type { Person } from "@/lib/db/schema";
-import { readInTouch, type Channel } from "@/lib/domain";
+import { readInTouch, readSlackUrl, type Channel } from "@/lib/domain";
 
 // Who to contact first. A person's score is their company's fit (from
 // research), how close their role is to the CI decision, and whether we can
@@ -20,9 +20,13 @@ export const STAKEHOLDER_LABELS: Record<Stakeholder, string> = {
 const TECH = /engineer|engineering|developer|\bdev\b|ios|macos|mobile|swift|platform|infra|devops|\bsre\b|build|release|\bci\b|\bqa\b|quality|test|technical|technology/i;
 
 // Why a step on this channel can't reach this person, or null when it can.
-export function unreachableOn(person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl">, channel: Channel) {
+export function unreachableOn(
+  person: Pick<Person, "email" | "emailStatus" | "twitterUrl" | "linkedinUrl"> & { metadata?: Record<string, unknown> },
+  channel: Channel,
+) {
   if (channel === "email") return !person.email || person.emailStatus === "bounced" ? "No usable email address" : null;
   if (channel === "x_dm") return person.twitterUrl ? null : "No X profile";
+  if (channel === "slack") return readSlackUrl(person.metadata) ? null : "No Slack channel link";
   return person.linkedinUrl ? null : "No LinkedIn profile";
 }
 
@@ -51,6 +55,7 @@ export interface RankInput {
   emailStatus: "found" | "guessed" | "bounced" | null;
   linkedinUrl: string | null;
   twitterUrl: string | null;
+  slackUrl?: string | null;
   company: { name: string; score: number | null; hook: string | null; fitSummary: string | null; targetTitles: string[] } | null;
   inTouch: boolean;
 }
@@ -90,17 +95,25 @@ export function rankPerson(input: RankInput, lifts: Lifts = {}, opensWith?: Chan
 
   const usableEmail = input.email && input.emailStatus !== "bounced";
   const opensOn =
-    opensWith === "x_dm" ? Boolean(input.twitterUrl) : opensWith === "linkedin_invite" || opensWith === "linkedin_message" ? Boolean(input.linkedinUrl) : false;
-  // An X DM is opened prefilled and sent by hand; it reaches people who posted the pain themselves.
-  const reach = opensOn ? 1 : usableEmail ? (input.emailStatus === "guessed" ? 0.8 : 1) : input.linkedinUrl ? 0.75 : input.twitterUrl ? 0.6 : 0.3;
+    opensWith === "x_dm"
+      ? Boolean(input.twitterUrl)
+      : opensWith === "slack"
+        ? Boolean(input.slackUrl)
+        : opensWith === "linkedin_invite" || opensWith === "linkedin_message"
+          ? Boolean(input.linkedinUrl)
+          : false;
+  // An X DM or Slack check-in is opened prefilled and sent by hand.
+  const reach = opensOn ? 1 : usableEmail ? (input.emailStatus === "guessed" ? 0.8 : 1) : input.slackUrl ? 0.9 : input.linkedinUrl ? 0.75 : input.twitterUrl ? 0.6 : 0.3;
   reasons.push(
     opensOn
-      ? `on ${opensWith === "x_dm" ? "X" : "LinkedIn"}, where this campaign starts`
+      ? `on ${opensWith === "x_dm" ? "X" : opensWith === "slack" ? "Slack" : "LinkedIn"}, where this campaign starts`
       : usableEmail
       ? input.emailStatus === "guessed"
         ? "email guessed, unverified"
         : "email found"
-      : input.linkedinUrl
+      : input.slackUrl
+        ? "Slack channel linked"
+        : input.linkedinUrl
         ? "LinkedIn only"
         : input.twitterUrl
           ? "X only"
@@ -141,6 +154,7 @@ export function rankInputFor(
     emailStatus: person.emailStatus,
     linkedinUrl: person.linkedinUrl,
     twitterUrl: person.twitterUrl,
+    slackUrl: readSlackUrl(person.metadata),
     company: company
       ? {
           name: company.name,

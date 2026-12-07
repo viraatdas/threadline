@@ -1677,3 +1677,68 @@ describe("LinkedIn activity", () => {
     expect(await engine.queueActivityReads([read!.id])).toBe(1);
   });
 });
+
+describe("Slack campaigns, follow-up detection, and logged replies", () => {
+  it("runs a Slack sequence, flags overdue follow-ups on Pipeline, and stops open follow-ups when a reply is logged", async () => {
+    const projectId = await firstProjectId();
+    const [slackCampaign] = await db
+      .insert(schema.campaigns)
+      .values({
+        projectId,
+        name: "Customer savings cards",
+        angle: "Follow up on AWS savings cards in customer Slack channels.",
+        active: true,
+        steps: [
+          { channel: "slack", waitDays: 0, guidance: "Initial savings card" },
+          { channel: "slack", waitDays: 3, guidance: "Check in on thread" },
+        ],
+      })
+      .returning();
+    const [co] = await db
+      .insert(schema.companies)
+      .values({ name: "Bild Test", domain: "bild-slack-test.ai", source: "manual" })
+      .returning();
+    await db.insert(schema.fits).values({ projectId, companyId: co!.id, status: "target", score: 92, researchedAt: new Date() });
+    const [cto] = await db
+      .insert(schema.people)
+      .values({
+        companyId: co!.id,
+        name: "Roop SlackTest",
+        title: "CTO",
+        source: "manual",
+        metadata: { slackUrl: "https://exlagroup.slack.com/archives/C0CE47D4RNF/p1796606056635749" },
+      })
+      .returning();
+
+    const enrolled = await engine.enroll([cto!.id], slackCampaign!.id);
+    expect(enrolled).toMatchObject({ enrolled: 1, drafted: 1 });
+    const [step0] = await draftsFor(cto!.id);
+    expect(step0).toMatchObject({ channel: "slack", status: "draft", step: 0 });
+
+    const sent = await engine.sendMessage(step0!.id);
+    expect(sent).toEqual({ status: "sent" });
+
+    // Simulate 4 days passing since Step 0 with no Step 1 draft written yet -> surfaces in Follow up.
+    const fourDaysAgo = new Date(Date.now() - 4 * 86_400_000);
+    await db
+      .update(schema.people)
+      .set({ lastContactedAt: fourDaysAgo, nextStepAt: new Date(Date.now() - 3_600_000) })
+      .where(eq(schema.people.id, cto!.id));
+
+    const pipelineBefore = await queries.loadPipeline(projectId);
+    const itemBefore = pipelineBefore.items.find((item) => item.person.id === cto!.id)!;
+    expect(itemBefore.needsFollowUp).toBe(true);
+    expect(itemBefore.followUpReason).toBe("No reply · 4d");
+    expect(pipelineBefore.items.filter((item) => item.needsFollowUp).length).toBeGreaterThanOrEqual(1);
+
+    // Draft Step 1 onto Today, then log an inbound Slack reply -> skips open Step 1 draft and sets stage = replied.
+    expect(await engine.draftDue({ personIds: [cto!.id] })).toMatchObject({ drafted: 1 });
+    await engine.logInboundReply(cto!.id, { channel: "slack", body: "Yes please turn off the stray notebook!" });
+
+    const afterPerson = await person("Roop SlackTest");
+    expect(afterPerson.stage).toBe("replied");
+    const allMsgs = await draftsFor(cto!.id);
+    expect(allMsgs.find((m) => m.step === 1)?.status).toBe("skipped");
+    expect(allMsgs.some((m) => m.direction === "in" && m.channel === "slack" && m.status === "received")).toBe(true);
+  });
+});

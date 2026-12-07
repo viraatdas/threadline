@@ -11,9 +11,12 @@ import { Button, Empty, Pills, Select, Status, cn, relativeTime, tableHead, tabl
 import { CHANNEL_LABELS, type Channel } from "@/lib/domain";
 import type { PipelineData, PipelineState } from "@/lib/queries";
 
-const VIEWS: { key: PipelineState | "all"; label: string }[] = [
+type PipelineView = PipelineState | "all" | "follow-up";
+
+const VIEWS: { key: PipelineView; label: string }[] = [
   { key: "all", label: "Everyone" },
   { key: "needs-you", label: "Needs you" },
+  { key: "follow-up", label: "Follow up" },
   { key: "waiting", label: "Waiting to launch" },
   { key: "in-sequence", label: "In sequence" },
   { key: "replied", label: "Replied" },
@@ -30,7 +33,7 @@ const TONE: Record<PipelineState, "accent" | "blue" | "warning" | "neutral"> = {
 
 type Item = PipelineData["items"][number];
 
-export function Pipeline({ data, view, showProject }: { data: PipelineData; view: PipelineState | "all"; showProject: boolean }) {
+export function Pipeline({ data, view, showProject }: { data: PipelineData; view: PipelineView; showProject: boolean }) {
   const [q, setQ] = useState("");
   const [campaignId, setCampaignId] = useState("");
   const [channel, setChannel] = useState("");
@@ -42,7 +45,12 @@ export function Pipeline({ data, view, showProject }: { data: PipelineData; view
     (!campaignId || item.campaign?.id === campaignId) &&
     (!channel || item.last?.channel === channel || item.next?.channel === channel);
   const filtered = data.items.filter(matches);
-  const items = view === "all" ? filtered : filtered.filter((item) => item.state === view);
+  const items =
+    view === "all"
+      ? filtered
+      : view === "follow-up"
+        ? filtered.filter((item) => item.needsFollowUp)
+        : filtered.filter((item) => item.state === view);
   const filtering = Boolean(needle || campaignId || channel);
   return (
     <div>
@@ -99,7 +107,12 @@ export function Pipeline({ data, view, showProject }: { data: PipelineData; view
           items={VIEWS.map((item) => ({
             href: item.key === "all" ? "/pipeline" : `/pipeline?view=${item.key}`,
             label: item.label,
-            count: item.key === "all" ? filtered.length : filtered.filter((row) => row.state === item.key).length,
+            count:
+              item.key === "all"
+                ? filtered.length
+                : item.key === "follow-up"
+                  ? filtered.filter((row) => row.needsFollowUp).length
+                  : filtered.filter((row) => row.state === item.key).length,
             active: view === item.key,
           }))}
         />
@@ -224,7 +237,10 @@ function Row({ item, showProject }: { item: Item; showProject: boolean }) {
         )}
       </td>
       <td className="py-3 pr-4">
-        <Status tone={TONE[item.state]}>{item.status}</Status>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Status tone={TONE[item.state]}>{item.status}</Status>
+          {item.followUpReason ? <Status tone="warning">{item.followUpReason}</Status> : null}
+        </div>
         {person.repliedAt ? <p className="mt-0.5 text-[12px] text-ink-faint">replied {relativeTime(person.repliedAt)}</p> : null}
       </td>
       <td className="py-3 pr-4 text-[12px] text-ink-muted">
@@ -248,7 +264,25 @@ function Row({ item, showProject }: { item: Item; showProject: boolean }) {
         )}
       </td>
       <td className="py-3 pr-3 text-right">
-        <div className="flex flex-wrap justify-end gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {item.needsFollowUp ? (
+            <Link
+              href={item.hasDraftOnToday ? "/" : `/pipeline/${person.id}`}
+              className="rounded-[6px] border border-line bg-surface-subtle px-2.5 py-1 text-[12px] font-medium text-accent-strong hover:bg-line/50"
+            >
+              Follow up →
+            </Link>
+          ) : null}
+          {item.slackUrl ? (
+            <a
+              href={item.slackUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="px-1.5 py-1 text-[12px] text-ink-muted hover:text-ink hover:underline"
+            >
+              Slack
+            </a>
+          ) : null}
           {person.stage === "replied" ? (
             <Button size="sm" variant="ghost" disabled={pending} onClick={() => mark("meeting", `${person.name}: meeting booked`)}>
               Meeting booked

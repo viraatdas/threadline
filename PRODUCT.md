@@ -42,3 +42,10 @@ Find → Research → Enroll → Approve → Reply.
 
 Auto-send, open/click tracking, multi-user, Clay. Apollo is optional — useful
 for verified emails once volume justifies it.
+
+## To do
+
+- [ ] Add Reddit as a prospect-discovery source for Offstage: find posts and
+  comments about macOS CI, Mac runners, and macOS sandboxes for agents; keep
+  the original links and dates as research signals and identify companies
+  when the evidence supports it. Any outreach still requires owner approval.

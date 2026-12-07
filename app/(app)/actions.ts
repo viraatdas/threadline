@@ -18,6 +18,7 @@ import {
   findPeopleForCampaign,
   findPeopleForCompany,
   launchCampaign,
+  logInboundReply,
   previewSequence,
   previewEmail,
   redraft,
@@ -173,18 +174,29 @@ export async function enrichCompaniesAction(companyIds: string[]) {
   }, COMPANY_PATHS);
 }
 
+const slackUrlField = z.union([
+  z.literal(""),
+  z
+    .string()
+    .trim()
+    .url()
+    .refine((value) => /^https:\/\/(?:[a-z0-9-]+\.)?slack\.com\/\S+$/i.test(value), "Must be an https://*.slack.com URL"),
+]);
+
 const personInput = z.object({
   name: z.string().trim().min(1).max(200),
   title: z.string().trim().max(200).optional(),
   email: z.union([z.literal(""), z.string().trim().toLowerCase().email()]).optional(),
   linkedinUrl: z.union([z.literal(""), z.string().trim().url()]).optional(),
+  slackUrl: slackUrlField.optional(),
 });
 
 export async function addPersonAction(companyId: string, input: z.input<typeof personInput>) {
   return run(async () => {
     const parsed = personInput.parse(input);
+    const cid = uuid.parse(companyId);
     await upsertPerson(
-      uuid.parse(companyId),
+      cid,
       {
         name: parsed.name,
         ...(parsed.title ? { title: parsed.title } : {}),
@@ -193,12 +205,19 @@ export async function addPersonAction(companyId: string, input: z.input<typeof p
       },
       "manual",
     );
+    if (parsed.slackUrl) {
+      await getDatabase()
+        .update(people)
+        .set({ metadata: sql`coalesce(${people.metadata}, '{}'::jsonb) || ${JSON.stringify({ slackUrl: parsed.slackUrl })}::jsonb` })
+        .where(and(eq(people.companyId, cid), sql`lower(${people.name}) = lower(${parsed.name})`));
+    }
   }, ["/prospects/[id]"]);
 }
 
 const personPatch = z.object({
   email: z.union([z.literal(""), z.string().trim().toLowerCase().email()]).optional(),
   linkedinUrl: z.union([z.literal(""), z.string().trim().url()]).optional(),
+  slackUrl: slackUrlField.optional(),
   title: z.string().trim().max(200).optional(),
   stage: z.enum(PERSON_STAGES).optional(),
   notes: z.string().max(4000).optional(),
@@ -216,6 +235,13 @@ export async function updatePersonAction(personId: string, input: z.input<typeof
           ? { email: parsed.email || null, emailStatus: parsed.email ? ("found" as const) : null }
           : {}),
         ...(parsed.linkedinUrl !== undefined ? { linkedinUrl: parsed.linkedinUrl || null } : {}),
+        ...(parsed.slackUrl !== undefined
+          ? {
+              metadata: parsed.slackUrl
+                ? sql`coalesce(${people.metadata}, '{}'::jsonb) || ${JSON.stringify({ slackUrl: parsed.slackUrl })}::jsonb`
+                : sql`coalesce(${people.metadata}, '{}'::jsonb) - 'slackUrl'`,
+            }
+          : {}),
         ...(parsed.title !== undefined ? { title: parsed.title || null } : {}),
         ...(parsed.notes !== undefined ? { notes: parsed.notes || null } : {}),
         // Resuming a sequence picks up at the step it stopped on, due now.
@@ -224,7 +250,7 @@ export async function updatePersonAction(personId: string, input: z.input<typeof
         updatedAt: new Date(),
       })
       .where(eq(people.id, id));
-  }, ["/", "/prospects/[id]"]);
+  }, ["/", "/prospects/[id]", "/pipeline", "/pipeline/[id]"]);
 }
 
 export async function deletePersonAction(personId: string) {
@@ -442,7 +468,7 @@ export async function findCampaignPeopleAction(campaignId: string) {
 
 // A conversation's composer: a suggested answer (nothing saved), and the
 // owner's Send, which goes through sendMessage like every other message.
-const replyChannel = z.enum(["email", "linkedin_message", "x_dm"]);
+const replyChannel = z.enum(["email", "linkedin_message", "x_dm", "slack"]);
 
 export async function suggestReplyAction(personId: string, channel: string) {
   return run(() => suggestReply(uuid.parse(personId), replyChannel.parse(channel)));
@@ -456,6 +482,17 @@ export async function sendReplyAction(personId: string, input: { channel: string
         body: z.string().trim().min(1, "Write a reply first.").max(5000).parse(input.body),
       }),
     ["/", "/pipeline", "/pipeline/[id]"],
+  );
+}
+
+export async function logReplyAction(personId: string, input: { channel: string; body: string }) {
+  return run(
+    () =>
+      logInboundReply(uuid.parse(personId), {
+        channel: replyChannel.parse(input.channel),
+        body: z.string().trim().min(1, "Add a short note of what they replied.").max(5000).parse(input.body),
+      }),
+    ["/", "/projects", "/pipeline", "/pipeline/[id]", "/prospects/[id]"],
   );
 }
 

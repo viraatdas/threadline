@@ -1,15 +1,15 @@
 "use client";
 
-import { ExternalLink, Send, Sparkles } from "lucide-react";
+import { ExternalLink, MessageSquarePlus, Send, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
-import { previewEmailAction, sendReplyAction, suggestReplyAction, updatePersonAction } from "@/app/(app)/actions";
+import { logReplyAction, previewEmailAction, sendReplyAction, suggestReplyAction, updatePersonAction } from "@/app/(app)/actions";
 import { EmailPreviewDialog } from "@/components/email-preview";
 import { Button, Select, Status, Textarea, cn, relativeTime } from "@/components/ui";
-import { CHANNEL_LABELS, REPLY_INTENT_LABELS, type Channel, type ReplyIntent } from "@/lib/domain";
+import { CHANNEL_LABELS, readSlackUrl, REPLY_INTENT_LABELS, type Channel, type ReplyIntent } from "@/lib/domain";
 import type { ConversationData, EmailPreview } from "@/lib/engine";
 
 const intentLabel = (intent: string | null | undefined) =>
@@ -20,6 +20,13 @@ const intentLabel = (intent: string | null | undefined) =>
 export function ConversationView({ data }: { data: ConversationData }) {
   const router = useRouter();
   const { person, company, campaign, project, conversation, entries } = data;
+  const slackUrl = readSlackUrl(person.metadata);
+  const [loggingReply, setLoggingReply] = useState(false);
+  const [replyNote, setReplyNote] = useState("");
+  const rawLogChannel = data.replyChannel ?? data.channels[0] ?? "slack";
+  const [logChannel, setLogChannel] = useState<"email" | "linkedin_message" | "x_dm" | "slack">(
+    slackUrl ? "slack" : rawLogChannel === "linkedin_invite" ? "linkedin_message" : rawLogChannel,
+  );
   const [pending, startTransition] = useTransition();
   const stage = (next: "meeting" | "closed" | "active", done: string) =>
     startTransition(async () => {
@@ -80,6 +87,11 @@ export function ConversationView({ data }: { data: ConversationData }) {
             <Status tone={status === "Needs your reply" ? "warning" : person.stage === "closed" ? "neutral" : "accent"}>{status}</Status>
             {intent ? <Status tone="blue">{intent}</Status> : null}
             {person.email ? <span className="text-[12px] text-ink-faint">{person.email}</span> : null}
+            {slackUrl ? (
+              <a href={slackUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-ink-faint hover:text-ink">
+                Slack <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            ) : null}
             {person.linkedinUrl ? (
               <a href={person.linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-ink-faint hover:text-ink">
                 LinkedIn <ExternalLink className="size-3" aria-hidden="true" />
@@ -88,6 +100,12 @@ export function ConversationView({ data }: { data: ConversationData }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {person.stage !== "closed" ? (
+            <Button size="sm" variant="secondary" disabled={pending} onClick={() => setLoggingReply(!loggingReply)}>
+              <MessageSquarePlus className="size-3.5" aria-hidden="true" />
+              Log reply
+            </Button>
+          ) : null}
           {person.stage === "replied" ? (
             <Button size="sm" variant="primary" disabled={pending} onClick={() => stage("meeting", "Meeting booked")}>
               Meeting booked
@@ -105,6 +123,56 @@ export function ConversationView({ data }: { data: ConversationData }) {
           ) : null}
         </div>
       </div>
+
+      {loggingReply ? (
+        <form
+          className="mt-4 max-w-3xl rounded-[10px] border border-line bg-surface-subtle p-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!replyNote.trim()) return;
+            startTransition(async () => {
+              const result = await logReplyAction(person.id, { channel: logChannel, body: replyNote.trim() });
+              if (!result.ok) return void toast.error(result.error);
+              toast.success("Logged reply and stopped open follow-ups");
+              setReplyNote("");
+              setLoggingReply(false);
+              router.refresh();
+            });
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[13px] font-medium">Log inbound reply (stops open sequence follow-ups)</p>
+            <Select
+              aria-label="Reply channel"
+              value={logChannel}
+              onChange={(event) => setLogChannel(event.target.value as "email" | "linkedin_message" | "x_dm" | "slack")}
+              className="h-8 w-auto text-[12px]"
+            >
+              {(["slack", "x_dm", "email", "linkedin_message"] as const).map((option) => (
+                <option key={option} value={option}>
+                  {CHANNEL_LABELS[option]}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Textarea
+            aria-label="What they said"
+            value={replyNote}
+            onChange={(event) => setReplyNote(event.target.value)}
+            rows={3}
+            className="mt-2 bg-white"
+            placeholder="Paste their Slack message or a quick note on what they replied…"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => setLoggingReply(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" variant="primary" disabled={pending || !replyNote.trim()}>
+              Save reply
+            </Button>
+          </div>
+        </form>
+      ) : null}
 
       {data.gmailError ? (
         <p className="mt-4 text-[12px] text-warning">Couldn&apos;t read Gmail ({data.gmailError}); showing what Threadline has on file.</p>
@@ -158,11 +226,16 @@ function Composer({ data }: { data: ConversationData }) {
       setBody(result.data);
     });
   const send = () => {
-    // X has no API we use: open the compose screen inside the click, as Today does.
+    // X and Slack open directly inside the click, as Today does.
     if (channel === "x_dm") {
       const id = typeof person.metadata.xUserId === "string" && /^\d{1,25}$/.test(person.metadata.xUserId) ? person.metadata.xUserId : null;
       const target = id ? `https://x.com/messages/compose?recipient_id=${id}&text=${encodeURIComponent(body.trim())}` : person.twitterUrl;
       if (!target) return void toast.error("No X profile for this person.");
+      window.open(target, "_blank", "noopener,noreferrer");
+      void navigator.clipboard?.writeText(body.trim()).catch(() => undefined);
+    } else if (channel === "slack") {
+      const target = readSlackUrl(person.metadata);
+      if (!target) return void toast.error("No Slack channel link for this person.");
       window.open(target, "_blank", "noopener,noreferrer");
       void navigator.clipboard?.writeText(body.trim()).catch(() => undefined);
     }
@@ -170,7 +243,8 @@ function Composer({ data }: { data: ConversationData }) {
       const result = await sendReplyAction(person.id, { channel, body });
       if (!result.ok) return void toast.error(result.error);
       const { outcome } = result.data;
-      if (outcome.status === "sent") toast.success(channel === "x_dm" ? "Opened X; press send there" : `Sent to ${person.name}`);
+      if (outcome.status === "sent")
+        toast.success(channel === "x_dm" ? "Opened X; press send there" : channel === "slack" ? "Opened Slack; post there (copied)" : `Sent to ${person.name}`);
       else if (outcome.status === "pending") toast.message(outcome.detail);
       else return void toast.error(outcome.detail);
       setBody("");
@@ -215,13 +289,15 @@ function Composer({ data }: { data: ConversationData }) {
               : "Starts a new email with your signature."
             : channel === "x_dm"
               ? "Opens X with this filled in; you press send there."
-              : "Sends from your LinkedIn through the browser worker in a minute or two."}
+              : channel === "slack"
+                ? "Opens Slack and copies your message; post it there."
+                : "Sends from your LinkedIn through the browser worker in a minute or two."}
         </p>
       </div>
       <div className="flex justify-end border-t border-line px-4 py-3">
         <Button size="sm" variant="primary" disabled={pending || !body.trim()} onClick={channel === "email" ? reviewEmail : send}>
           <Send className="size-3.5" aria-hidden="true" />
-          {pending ? "Working…" : channel === "email" ? "Preview email" : channel === "x_dm" ? "Open in X" : "Send"}
+          {pending ? "Working…" : channel === "email" ? "Preview email" : channel === "x_dm" ? "Open in X" : channel === "slack" ? "Open in Slack" : "Send"}
         </Button>
       </div>
       {preview ? <EmailPreviewDialog preview={preview} onClose={() => setPreview(null)} onConfirm={() => { setPreview(null); send(); }} /> : null}

@@ -29,6 +29,7 @@ import {
   readConversation,
   readInTouch,
   readReplyTarget,
+  readSlackUrl,
   type Channel,
   type Conversation,
   type DraftSource,
@@ -1159,9 +1160,12 @@ export async function loadConversation(personId: string) {
     ...(person.email && person.emailStatus !== "bounced" ? (["email"] as const) : []),
     ...(person.linkedinUrl ? (["linkedin_message"] as const) : []),
     ...(person.twitterUrl ? (["x_dm"] as const) : []),
+    ...(readSlackUrl(person.metadata) || stored.some((message) => message.channel === "slack") ? (["slack"] as const) : []),
   ];
   const lastIn = [...stored].reverse().find((message) => message.direction === "in");
-  const theirChannel = lastIn ? (lastIn.channel === "linkedin_invite" ? "linkedin_message" : lastIn.channel) : null;
+  const lastOut = [...stored].reverse().find((message) => message.direction === "out" && message.status === "sent");
+  const rawChannel = lastIn?.channel ?? lastOut?.channel ?? null;
+  const preferredChannel = rawChannel ? (rawChannel === "linkedin_invite" ? "linkedin_message" : rawChannel) : null;
   const target = lastTheirs ?? lastEmail;
   return {
     person,
@@ -1172,8 +1176,8 @@ export async function loadConversation(personId: string) {
     entries,
     gmailError,
     channels,
-    // The channel they last wrote on, when we can answer there.
-    replyChannel: theirChannel && channels.includes(theirChannel) ? theirChannel : (channels[0] ?? null),
+    // The channel they last wrote on (or we last sent on), when we can answer there.
+    replyChannel: preferredChannel && channels.includes(preferredChannel) ? preferredChannel : (channels[0] ?? null),
     emailTarget: target
       ? { threadId: target.threadId, ...(target.messageId ? { inReplyTo: target.messageId } : {}), subject: target.subject.slice(0, 300) }
       : null,
@@ -1198,9 +1202,15 @@ export async function suggestReply(personId: string, channel: Channel) {
   });
 }
 
-// The owner's answer from a conversation: a message row like any other, sent
-// by sendMessage (the only send path), into their email thread when it's
-// email. It never moves a sequence.
+  // The owner's answer from a conversation: a message row like any other, sent
+  // by sendMessage (the only send path), into their email thread when it's
+  // email. It never moves a sequence.
+export async function logInboundReply(personId: string, input: { channel: Channel; body: string }) {
+  const [person] = await getDatabase().select().from(people).where(eq(people.id, personId)).limit(1);
+  if (!person) throw new Error("Person not found.");
+  await markReplied(person, { at: new Date(), body: input.body.trim(), channel: input.channel });
+}
+
 export async function sendReply(personId: string, input: { channel: Channel; body: string }) {
   const data = await loadConversation(personId);
   if (!data) throw new Error("Person not found.");
@@ -1423,8 +1433,8 @@ export async function sendMessage(
   }
   const linkedin = isLinkedin(message.channel);
   const limit = linkedin ? settings.dailyLinkedinLimit : settings.dailyEmailLimit;
-  // The claimed row already counts itself. X DMs are sent by hand inside X.
-  if (message.channel !== "x_dm" && (await sentInLastDay(linkedin)) > limit) {
+  // The claimed row already counts itself. X DMs and Slack messages are sent by hand.
+  if (message.channel !== "x_dm" && message.channel !== "slack" && (await sentInLastDay(linkedin)) > limit) {
     return fail(`Daily ${linkedin ? "LinkedIn" : "email"} limit (${limit}) reached. Try again tomorrow.`);
   }
   if (person.lastContactedAt && !reply) {
@@ -1476,6 +1486,14 @@ export async function sendMessage(
       // Today opened X with this text prefilled; the owner presses send there.
       // There is no X API call here and no way to confirm it beyond their click.
       if (!person.twitterUrl) return fail("No X profile.");
+      await markSent(message, person, campaign, {});
+      return { status: "sent" };
+    }
+
+    if (message.channel === "slack") {
+      // Today opened the shared Slack channel/thread and copied the text; the
+      // owner posts it in Slack and marks the touchpoint sent here.
+      if (!readSlackUrl(person.metadata) && !readSlackUrl(message.metadata)) return fail("No Slack channel link.");
       await markSent(message, person, campaign, {});
       return { status: "sent" };
     }

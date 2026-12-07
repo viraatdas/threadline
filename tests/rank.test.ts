@@ -55,6 +55,12 @@ describe("rankPerson", () => {
     expect(rankPerson(poster, {}, "x_dm")).toMatchObject({ score: 80, reasons: [expect.any(String), expect.any(String), "on X, where this campaign starts"] });
     expect(rankPerson(poster, {}, "email").score).toBe(48);
     expect(rankPerson({ ...base, title: "CTO", linkedinUrl: "https://www.linkedin.com/in/x" }, {}, "linkedin_invite").score).toBe(80);
+    const slackCustomer = { ...base, title: "CTO", slackUrl: "https://exlagroup.slack.com/archives/C0CE47D4RNF" };
+    expect(rankPerson(slackCustomer)).toMatchObject({ score: 72, reasons: [expect.any(String), expect.any(String), "Slack channel linked"] });
+    expect(rankPerson(slackCustomer, {}, "slack")).toMatchObject({
+      score: 80,
+      reasons: [expect.any(String), expect.any(String), "on Slack, where this campaign starts"],
+    });
   });
 
   it("applies what replies have taught, and says so", () => {

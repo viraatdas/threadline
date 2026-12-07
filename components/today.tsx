@@ -1,6 +1,6 @@
 "use client";
 
-import { AtSign, Copy, ExternalLink, UserRound, Mail, RefreshCw, RotateCcw, Send, SkipForward } from "lucide-react";
+import { AtSign, Copy, ExternalLink, UserRound, Mail, MessageSquare, RefreshCw, RotateCcw, Send, SkipForward } from "lucide-react";
 import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import {
   describeInTouch,
   LINKEDIN_CHANNELS,
   readInTouch,
+  readSlackUrl,
   readSources,
   REPLY_INTENT_LABELS,
   SIGNAL_LABELS,
@@ -147,8 +148,9 @@ type Row = TodayData["queue"][number];
 function HandledCard({ row }: { row: Row }) {
   const { message, person, company, project } = row;
   const isX = message.channel === "x_dm";
-  const destination = isX ? xDestination(person, message.body) : null;
-  const label = message.status === "skipped" ? "Skipped" : isX ? "Opened in X" : "Sent";
+  const isSlack = message.channel === "slack";
+  const destination = isX ? xDestination(person, message.body) : isSlack ? slackDestination(person, message) : null;
+  const label = message.status === "skipped" ? "Skipped" : isX ? "Opened in X" : isSlack ? "Opened in Slack" : "Sent";
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(message.body);
@@ -170,9 +172,10 @@ function HandledCard({ row }: { row: Row }) {
         {message.subject ? <p className="mb-2 text-[13px] font-medium">{message.subject}</p> : null}
         <p className="whitespace-pre-wrap break-words text-[13px] leading-6">{message.body}</p>
         {isX && message.status !== "skipped" ? <p className="mt-3 text-[12px] text-ink-faint">Send this message inside X if you haven&apos;t already.</p> : null}
+        {isSlack && message.status !== "skipped" ? <p className="mt-3 text-[12px] text-ink-faint">Post this message in Slack if you haven&apos;t already.</p> : null}
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <Button variant="ghost" size="sm" onClick={copy}><Copy className="size-3.5" aria-hidden="true" />Copy message</Button>
-          {destination ? <a href={destination} target="_blank" rel="noopener noreferrer" className="text-[13px] font-medium text-accent-strong hover:underline">Reopen X</a> : null}
+          {destination ? <a href={destination} target="_blank" rel="noopener noreferrer" className="text-[13px] font-medium text-accent-strong hover:underline">{isSlack ? "Reopen Slack" : "Reopen X"}</a> : null}
           <Link href={`/pipeline/${person.id}`} className="text-[13px] text-ink-muted hover:underline">View conversation</Link>
         </div>
       </div>
@@ -190,6 +193,10 @@ function xDestination(person: Row["person"], body: string): string | null {
   return profile;
 }
 
+function slackDestination(person: Row["person"], message: Row["message"]): string | null {
+  return readSlackUrl(message.metadata) ?? readSlackUrl(person.metadata);
+}
+
 function DraftCard({ row }: { row: Row }) {
   const { message, person, company, campaign, project } = row;
   const [subject, setSubject] = useState(message.subject ?? "");
@@ -200,6 +207,8 @@ function DraftCard({ row }: { row: Row }) {
   const [preview, setPreview] = useState<EmailPreview | null>(null);
   const isEmail = message.channel === "email";
   const isX = message.channel === "x_dm";
+  const isSlack = message.channel === "slack";
+  const slackUrl = slackDestination(person, message);
   const isLinkedin = (LINKEDIN_CHANNELS as readonly string[]).includes(message.channel);
   const firstEmail = isEmail && message.subject !== null;
   const stepCount = campaign?.steps.length ?? 0;
@@ -216,13 +225,23 @@ function DraftCard({ row }: { row: Row }) {
       if (!destination) return void toast.error("No X profile for this person.");
       window.open(destination, "_blank", "noopener,noreferrer");
       void navigator.clipboard?.writeText(body.trim()).catch(() => undefined);
+    } else if (isSlack) {
+      if (!slackUrl) return void toast.error("No Slack channel link for this person.");
+      window.open(slackUrl, "_blank", "noopener,noreferrer");
+      void navigator.clipboard?.writeText(body.trim()).catch(() => undefined);
     }
     startTransition(async () => {
       const result = await sendAction(message.id, { body, ...(firstEmail ? { subject } : {}) });
       if (!result.ok) return void toast.error(result.error);
       const outcome = result.data;
       if (outcome.status === "sent") {
-        toast.success(isX ? `Opened X for ${person.name} — press send there (text is also copied)` : `Sent to ${person.name}`);
+        toast.success(
+          isX
+            ? `Opened X for ${person.name}: press send there (text is also copied)`
+            : isSlack
+              ? `Opened Slack for ${person.name}: post there (text is copied)`
+              : `Sent to ${person.name}`,
+        );
         setGone(true);
       } else if (outcome.status === "pending") {
         toast.message(outcome.detail);
@@ -289,6 +308,12 @@ function DraftCard({ row }: { row: Row }) {
                 {person.twitterUrl.replace(/^https:\/\/(?:x|twitter)\.com\//i, "")}
                 <ExternalLink className="size-3" aria-hidden="true" />
               </a>
+            ) : isSlack && slackUrl ? (
+              <a href={slackUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
+                <MessageSquare className="size-3" aria-hidden="true" />
+                Slack
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
             ) : person.linkedinUrl ? (
               <a href={person.linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-ink">
                 <UserRound className="size-3" aria-hidden="true" />
@@ -340,6 +365,7 @@ function DraftCard({ row }: { row: Row }) {
         <SourceList sources={sources} />
         {isEmail ? <p className="text-[12px] text-ink-faint">Your signature is added when it sends.</p> : null}
         {isX ? <p className="text-[12px] text-ink-faint">Opens X with this message filled in. You press send there; this step is then marked sent.</p> : null}
+        {isSlack ? <p className="text-[12px] text-ink-faint">Opens the Slack channel or thread and copies this message. Post it there; this step is then marked sent.</p> : null}
         {isLinkedin ? (
           <p className="text-[12px] text-ink-faint">
             Sends from your LinkedIn account through the browser worker, in a minute or two. It&apos;s confirmed on the next check.
@@ -357,7 +383,7 @@ function DraftCard({ row }: { row: Row }) {
         </Button>
         <Button variant="primary" size="sm" onClick={isEmail ? reviewEmail : send} disabled={pending || !body.trim()}>
           <Send className="size-3.5" aria-hidden="true" />
-          {pending ? "Working…" : isEmail ? "Preview email" : isX ? "Open in X" : message.status === "failed" ? "Retry send" : "Send"}
+          {pending ? "Working…" : isEmail ? "Preview email" : isX ? "Open in X" : isSlack ? "Open in Slack" : message.status === "failed" ? "Retry send" : "Send"}
         </Button>
       </footer>
       {preview ? <EmailPreviewDialog preview={preview} onClose={() => setPreview(null)} onConfirm={() => { setPreview(null); send(); }} /> : null}

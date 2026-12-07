@@ -13,6 +13,9 @@ export default defineConfig([
     "test-results/**",
     ".rudder/**",
     ".rudder-worktrees/**",
+    ".rudder-workspaces/**",
+    ".jj/**",
+    ".vibeprint/**",
     "migrations/**",
   ]),
 ]);

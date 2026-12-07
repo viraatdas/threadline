@@ -8,6 +8,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const { view } = await searchParams;
   const project = await currentProject();
   const data = await loadPipeline(project.id);
-  const current = (PIPELINE_STATES as readonly string[]).includes(view ?? "") ? (view as PipelineState) : "all";
+  const current: PipelineState | "all" | "follow-up" =
+    view === "follow-up" ? "follow-up" : (PIPELINE_STATES as readonly string[]).includes(view ?? "") ? (view as PipelineState) : "all";
   return <Pipeline data={data} view={current} showProject={!project.id || project.projects.length > 1} />;
 }
