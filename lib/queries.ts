@@ -1140,18 +1140,8 @@ export async function loadSettingsData() {
 export type SettingsData = Awaited<ReturnType<typeof loadSettingsData>>;
 
 export async function sourceAvailability() {
-  const [connections, github, apollo, linkedin] = await Promise.all([
-    listConnections(),
-    loadApiKey("github"),
-    loadApiKey("apollo"),
-    linkedinWorkerState(),
-  ]);
-  return {
-    github: Boolean(github),
-    apollo: Boolean(apollo),
-    linkedin: linkedin.state === "signed_in",
-    gmail: Boolean(connections.gmail),
-  };
+  const [github, apollo] = await Promise.all([loadApiKey("github"), loadApiKey("apollo")]);
+  return { github: Boolean(github), apollo: Boolean(apollo) };
 }
 
 // The worker is the source of truth for LinkedIn: it holds the session.

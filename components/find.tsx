@@ -33,7 +33,7 @@ export function Find({
   categories,
   category: initialCategory,
 }: {
-  availability: { github: boolean; linkedin: boolean; apollo: boolean };
+  availability: { github: boolean; apollo: boolean };
   categories: { id: string; name: string }[];
   category: string;
 }) {
